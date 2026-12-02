@@ -1,0 +1,6 @@
+{
+  "name": "YOU'RE NOT ALONE",
+  "description": "2.5D mobile-first survival horror game: fortify your room and print cash by night, then team up to hunt the monster at dawn.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
