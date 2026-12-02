@@ -1,4 +1,24 @@
 import type { MatchEndResult, Role } from '../game/types';
+import {
+  BLOOD_OFFERINGS,
+  calculateBloodKeysReward,
+  calculateNightmareXpReward,
+  calculateSoulShardsReward,
+  extractMatchRiskStats,
+  getLoadoutItemById,
+  getNightmareCosmeticById,
+  getNightmareProgress,
+  getUnlockedCosmeticsForLevel,
+  getVictoryVaultItemById,
+  getWinStreakBounty,
+  requestRewardedAd,
+  type BloodOfferingId,
+  type CosmeticCategory,
+  type MatchRiskStats,
+  type NightmareLevelProgress,
+  type SoulShardsBreakdownItem,
+  type WinStreakBounty,
+} from '../game/metaProgression';
 
 export type AvatarId =
   | 'plague-mask'
@@ -26,6 +46,22 @@ export interface LifetimeStats {
   bestSurvivalTime: number;
 }
 
+export interface EquippedCosmetics {
+  doorSkin: string | null;
+  bloodBaitTrail: string | null;
+  monsterAura: string | null;
+  prestigeTag: string | null;
+}
+
+export interface LastMatchRewardSnapshot {
+  soulShards: number;
+  bloodKeys: number;
+  nightmareXp: number;
+  xp: number;
+  doubled: boolean;
+  won: boolean;
+}
+
 export interface PlayerProfile {
   version: 1;
   callsign: string;
@@ -34,6 +70,34 @@ export interface PlayerProfile {
   level: number;
   stats: LifetimeStats;
   updatedAt: number;
+  soulShards: number;
+  bloodKeys: number;
+  nightmareXp: number;
+  winStreak: number;
+  restorableWinStreak: number;
+  unlockedContractIds: string[];
+  unlockedLoadoutIds: string[];
+  equippedSurvivorPerk: string | null;
+  equippedMonsterRelic: string | null;
+  unlockedCosmeticIds: string[];
+  equippedCosmetics: EquippedCosmetics;
+  pendingBloodOffering: BloodOfferingId | null;
+  lastMatchRewards: LastMatchRewardSnapshot | null;
+}
+
+export interface PostMatchMetaSummary {
+  soulShardsEarned: number;
+  shardBreakdown: SoulShardsBreakdownItem[];
+  bloodKeysEarned: number;
+  nightmareXpEarned: number;
+  beforeNightmare: NightmareLevelProgress;
+  afterNightmare: NightmareLevelProgress;
+  newlyUnlockedCosmeticIds: string[];
+  winStreakBefore: number;
+  winStreakAfter: number;
+  bounty: WinStreakBounty;
+  canKeepStreak: boolean;
+  canDoubleRewards: boolean;
 }
 
 export interface XpBreakdownItem {
@@ -164,8 +228,8 @@ export function sanitizeCallsign(raw: string, fallback?: string): string {
 }
 
 export function generateDefaultCallsign(): string {
-  const digits = Math.floor(1000 + Math.random() * 9000);
-  return `Survivor_${digits}`;
+  const digits = Math.floor(100 + Math.random() * 900);
+  return `Prey_${digits}`;
 }
 
 export function createDefaultProfile(now: number = Date.now()): PlayerProfile {
@@ -184,12 +248,51 @@ export function createDefaultProfile(now: number = Date.now()): PlayerProfile {
       bestSurvivalTime: 0,
     },
     updatedAt: now,
+    soulShards: 0,
+    bloodKeys: 0,
+    nightmareXp: 0,
+    winStreak: 0,
+    restorableWinStreak: 0,
+    unlockedContractIds: [],
+    unlockedLoadoutIds: [],
+    equippedSurvivorPerk: null,
+    equippedMonsterRelic: null,
+    unlockedCosmeticIds: [],
+    equippedCosmetics: {
+      doorSkin: null,
+      bloodBaitTrail: null,
+      monsterAura: null,
+      prestigeTag: null,
+    },
+    pendingBloodOffering: null,
+    lastMatchRewards: null,
   };
 }
 
 function clampNonNegInt(value: unknown, max = 1_000_000_000): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
   return Math.min(max, Math.max(0, Math.floor(value)));
+}
+
+function sanitizeStringArray(value: unknown, maxItems = 200): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= maxItems) break;
+  }
+  return result;
+}
+
+function sanitizeNullableId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 function normalizeLevelAndXp(levelInput: number, xpInput: number): { level: number; xp: number } {
@@ -246,6 +349,85 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
       ? Math.floor(obj.updatedAt)
       : Date.now();
 
+  const soulShards = clampNonNegInt(obj.soulShards);
+  const bloodKeys = clampNonNegInt(obj.bloodKeys);
+  const nightmareXp = clampNonNegInt(obj.nightmareXp);
+  const winStreak = clampNonNegInt(obj.winStreak, 9999);
+  const restorableWinStreak =
+    winStreak === 0 ? clampNonNegInt(obj.restorableWinStreak, 9999) : 0;
+
+  const unlockedContractIds = sanitizeStringArray(obj.unlockedContractIds);
+  const unlockedLoadoutIds = sanitizeStringArray(obj.unlockedLoadoutIds).filter(
+    (id) => getLoadoutItemById(id) !== null,
+  );
+
+  const rawSurvivorPerk = sanitizeNullableId(obj.equippedSurvivorPerk);
+  const survivorPerkDef = rawSurvivorPerk ? getLoadoutItemById(rawSurvivorPerk) : null;
+  const equippedSurvivorPerk =
+    survivorPerkDef &&
+    survivorPerkDef.slot === 'survivorPerk' &&
+    unlockedLoadoutIds.includes(survivorPerkDef.id)
+      ? survivorPerkDef.id
+      : null;
+
+  const rawMonsterRelic = sanitizeNullableId(obj.equippedMonsterRelic);
+  const monsterRelicDef = rawMonsterRelic ? getLoadoutItemById(rawMonsterRelic) : null;
+  const equippedMonsterRelic =
+    monsterRelicDef &&
+    monsterRelicDef.slot === 'monsterRelic' &&
+    unlockedLoadoutIds.includes(monsterRelicDef.id)
+      ? monsterRelicDef.id
+      : null;
+
+  const nightmareProgress = getNightmareProgress(nightmareXp);
+  const milestoneCosmetics = getUnlockedCosmeticsForLevel(nightmareProgress.level).map(
+    (c) => c.id,
+  );
+  const unlockedCosmeticIds = Array.from(
+    new Set([...sanitizeStringArray(obj.unlockedCosmeticIds), ...milestoneCosmetics]),
+  );
+
+  const rawEq = (obj.equippedCosmetics && typeof obj.equippedCosmetics === 'object'
+    ? obj.equippedCosmetics
+    : {}) as Record<string, unknown>;
+
+  const validateCosmeticSlot = (
+    idVal: unknown,
+    category: CosmeticCategory,
+  ): string | null => {
+    const id = sanitizeNullableId(idVal);
+    if (!id || !unlockedCosmeticIds.includes(id)) return null;
+    if (category === 'prestigeTag') {
+      const vaultItem = getVictoryVaultItemById(id);
+      return vaultItem && vaultItem.kind === 'prestige_tag' ? id : null;
+    }
+    const def = getNightmareCosmeticById(id);
+    return def && def.category === category ? id : null;
+  };
+
+  const equippedCosmetics: EquippedCosmetics = {
+    doorSkin: validateCosmeticSlot(rawEq.doorSkin, 'doorSkin'),
+    bloodBaitTrail: validateCosmeticSlot(rawEq.bloodBaitTrail, 'bloodBaitTrail'),
+    monsterAura: validateCosmeticSlot(rawEq.monsterAura, 'monsterAura'),
+    prestigeTag: validateCosmeticSlot(rawEq.prestigeTag, 'prestigeTag'),
+  };
+
+  const pendingBloodOffering: BloodOfferingId | null =
+    obj.pendingBloodOffering === 'cursed_reroll_plus' ? 'cursed_reroll_plus' : null;
+
+  let lastMatchRewards: LastMatchRewardSnapshot | null = null;
+  if (obj.lastMatchRewards && typeof obj.lastMatchRewards === 'object') {
+    const lmr = obj.lastMatchRewards as Record<string, unknown>;
+    lastMatchRewards = {
+      soulShards: clampNonNegInt(lmr.soulShards),
+      bloodKeys: clampNonNegInt(lmr.bloodKeys),
+      nightmareXp: clampNonNegInt(lmr.nightmareXp),
+      xp: clampNonNegInt(lmr.xp),
+      doubled: Boolean(lmr.doubled),
+      won: Boolean(lmr.won),
+    };
+  }
+
   return {
     version: 1,
     callsign,
@@ -254,6 +436,19 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
     level,
     stats,
     updatedAt,
+    soulShards,
+    bloodKeys,
+    nightmareXp,
+    winStreak,
+    restorableWinStreak,
+    unlockedContractIds,
+    unlockedLoadoutIds,
+    equippedSurvivorPerk,
+    equippedMonsterRelic,
+    unlockedCosmeticIds,
+    equippedCosmetics,
+    pendingBloodOffering,
+    lastMatchRewards,
   };
 }
 
@@ -348,6 +543,10 @@ export class AccountStorageService {
     this.cached = null;
   }
 
+  ensureGuestProfile(): PlayerProfile {
+    return this.getProfile();
+  }
+
   getProfile(): PlayerProfile {
     if (this.cached) return this.cached;
     const raw = this.adapter.load();
@@ -360,7 +559,7 @@ export class AccountStorageService {
           return valid;
         }
       } catch {
-        // Corrupted payload falls through to a fresh profile
+        // Corrupted payload falls through to a fresh silent guest profile
       }
     }
     const created = createDefaultProfile();
@@ -397,9 +596,220 @@ export class AccountStorageService {
     });
   }
 
-  recordMatchResult(result: MatchEndResult): {
+  unlockLoadoutItem(
+    itemId: string,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const item = getLoadoutItemById(itemId);
+    if (!item) {
+      return { ok: false, error: 'Unknown loadout item.' };
+    }
+    const current = this.getProfile();
+    if (current.unlockedLoadoutIds.includes(item.id)) {
+      return { ok: false, error: 'Loadout item already unlocked.' };
+    }
+    if (current.soulShards < item.shardCost) {
+      return { ok: false, error: 'Not enough Soul Shards.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards - item.shardCost,
+      unlockedLoadoutIds: [...current.unlockedLoadoutIds, item.id],
+    });
+    return { ok: true, profile: updated };
+  }
+
+  equipLoadoutItem(
+    itemId: string,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const item = getLoadoutItemById(itemId);
+    if (!item) {
+      return { ok: false, error: 'Unknown loadout item.' };
+    }
+    const current = this.getProfile();
+    if (!current.unlockedLoadoutIds.includes(item.id)) {
+      return { ok: false, error: 'Loadout item is locked.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      equippedSurvivorPerk:
+        item.slot === 'survivorPerk' ? item.id : current.equippedSurvivorPerk,
+      equippedMonsterRelic:
+        item.slot === 'monsterRelic' ? item.id : current.equippedMonsterRelic,
+    });
+    return { ok: true, profile: updated };
+  }
+
+  equipSurvivorPerk(
+    perkId: string | null,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const current = this.getProfile();
+    if (perkId === null) {
+      return {
+        ok: true,
+        profile: this.saveProfile({ ...current, equippedSurvivorPerk: null }),
+      };
+    }
+    const item = getLoadoutItemById(perkId);
+    if (!item || item.slot !== 'survivorPerk') {
+      return { ok: false, error: 'Invalid Survivor perk.' };
+    }
+    if (!current.unlockedLoadoutIds.includes(item.id)) {
+      return { ok: false, error: 'Survivor perk is locked.' };
+    }
+    return {
+      ok: true,
+      profile: this.saveProfile({ ...current, equippedSurvivorPerk: item.id }),
+    };
+  }
+
+  equipMonsterRelic(
+    relicId: string | null,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const current = this.getProfile();
+    if (relicId === null) {
+      return {
+        ok: true,
+        profile: this.saveProfile({ ...current, equippedMonsterRelic: null }),
+      };
+    }
+    const item = getLoadoutItemById(relicId);
+    if (!item || item.slot !== 'monsterRelic') {
+      return { ok: false, error: 'Invalid Monster relic.' };
+    }
+    if (!current.unlockedLoadoutIds.includes(item.id)) {
+      return { ok: false, error: 'Monster relic is locked.' };
+    }
+    return {
+      ok: true,
+      profile: this.saveProfile({ ...current, equippedMonsterRelic: item.id }),
+    };
+  }
+
+  unlockVictoryVaultItem(
+    vaultItemId: string,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const item = getVictoryVaultItemById(vaultItemId);
+    if (!item) {
+      return { ok: false, error: 'Unknown Victory Vault item.' };
+    }
+    const current = this.getProfile();
+
+    if (item.kind === 'contract' && current.unlockedContractIds.includes(item.targetId)) {
+      return { ok: false, error: 'Contract already unlocked.' };
+    }
+    if (item.kind === 'prestige_tag' && current.unlockedCosmeticIds.includes(item.targetId)) {
+      return { ok: false, error: 'Prestige tag already unlocked.' };
+    }
+    if (current.bloodKeys < item.bloodKeyCost) {
+      return { ok: false, error: 'Not enough Blood Keys.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      bloodKeys: current.bloodKeys - item.bloodKeyCost,
+      unlockedContractIds:
+        item.kind === 'contract'
+          ? [...current.unlockedContractIds, item.targetId]
+          : current.unlockedContractIds,
+      unlockedCosmeticIds:
+        item.kind === 'prestige_tag'
+          ? [...current.unlockedCosmeticIds, item.targetId]
+          : current.unlockedCosmeticIds,
+    });
+    return { ok: true, profile: updated };
+  }
+
+  equipCosmetic(
+    category: CosmeticCategory,
+    cosmeticId: string | null,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const current = this.getProfile();
+    if (cosmeticId === null) {
+      return {
+        ok: true,
+        profile: this.saveProfile({
+          ...current,
+          equippedCosmetics: {
+            ...current.equippedCosmetics,
+            [category]: null,
+          },
+        }),
+      };
+    }
+
+    if (!current.unlockedCosmeticIds.includes(cosmeticId)) {
+      return { ok: false, error: 'Cosmetic is locked.' };
+    }
+
+    if (category === 'prestigeTag') {
+      const vaultTag = getVictoryVaultItemById(cosmeticId);
+      if (!vaultTag || vaultTag.kind !== 'prestige_tag') {
+        return { ok: false, error: 'Invalid prestige tag.' };
+      }
+    } else {
+      const def = getNightmareCosmeticById(cosmeticId);
+      if (!def || def.category !== category) {
+        return { ok: false, error: 'Cosmetic does not match slot.' };
+      }
+    }
+
+    return {
+      ok: true,
+      profile: this.saveProfile({
+        ...current,
+        equippedCosmetics: {
+          ...current.equippedCosmetics,
+          [category]: cosmeticId,
+        },
+      }),
+    };
+  }
+
+  activateBloodOffering(
+    offeringId: BloodOfferingId = 'cursed_reroll_plus',
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const offering = BLOOD_OFFERINGS[offeringId];
+    if (!offering) {
+      return { ok: false, error: 'Unknown Blood Offering.' };
+    }
+    const current = this.getProfile();
+    if (current.pendingBloodOffering !== null) {
+      return { ok: false, error: 'A Blood Offering is already active.' };
+    }
+    if (current.bloodKeys < offering.bloodKeyCost) {
+      return { ok: false, error: 'Not enough Blood Keys.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      bloodKeys: current.bloodKeys - offering.bloodKeyCost,
+      pendingBloodOffering: offering.id,
+    });
+    return { ok: true, profile: updated };
+  }
+
+  consumeBloodOffering(): { offeringId: BloodOfferingId | null; profile: PlayerProfile } {
+    const current = this.getProfile();
+    const offeringId = current.pendingBloodOffering;
+    if (!offeringId) {
+      return { offeringId: null, profile: current };
+    }
+    const updated = this.saveProfile({
+      ...current,
+      pendingBloodOffering: null,
+    });
+    return { offeringId, profile: updated };
+  }
+
+  recordMatchResult(
+    result: MatchEndResult,
+    riskStats?: Partial<MatchRiskStats>,
+  ): {
     profile: PlayerProfile;
     summary: MatchXpSummary;
+    metaRewards: PostMatchMetaSummary;
   } {
     const current = this.getProfile();
     const beforeLevel = current.level;
@@ -415,15 +825,62 @@ export class AccountStorageService {
     const afterXpRequired = getXpForNextLevel(afterLevel);
     const afterRankTitle = getRankTitle(afterLevel);
 
+    const winStreakBefore = current.winStreak;
+    const winStreakAfter = result.won ? winStreakBefore + 1 : 0;
+    const restorableWinStreak = result.won ? 0 : winStreakBefore;
+    const bounty = getWinStreakBounty(winStreakAfter);
+
+    const resolvedRisk = extractMatchRiskStats(result, riskStats);
+    const shardReward = calculateSoulShardsReward({
+      survivalTimeSec: result.stats.time ?? 0,
+      won: result.won,
+      role: result.role,
+      winStreak: winStreakAfter,
+      ...resolvedRisk,
+    });
+    const bloodKeysEarned = calculateBloodKeysReward(result.won, winStreakAfter);
+    const nightmareXpEarned = calculateNightmareXpReward(result, winStreakAfter);
+
+    const beforeNightmare = getNightmareProgress(current.nightmareXp);
+    const nextNightmareXp = current.nightmareXp + nightmareXpEarned;
+    const afterNightmare = getNightmareProgress(nextNightmareXp);
+
+    const milestoneCosmetics = getUnlockedCosmeticsForLevel(afterNightmare.level).map(
+      (c) => c.id,
+    );
+    const existingCosmetics = new Set(current.unlockedCosmeticIds);
+    const newlyUnlockedCosmeticIds = milestoneCosmetics.filter(
+      (id) => !existingCosmetics.has(id),
+    );
+    const unlockedCosmeticIds = Array.from(
+      new Set([...current.unlockedCosmeticIds, ...milestoneCosmetics]),
+    );
+
     const matchTimeSec = Math.max(0, Math.floor(result.stats.time ?? 0));
     const nights = Math.max(0, Math.floor(result.stats.nightsSurvived ?? 0));
     const zombies = Math.max(0, Math.floor(result.stats.zombiesKilled ?? 0));
     const dmg = Math.max(0, Math.round(result.stats.dmg ?? 0));
 
+    const lastMatchRewards: LastMatchRewardSnapshot = {
+      soulShards: shardReward.totalShards,
+      bloodKeys: bloodKeysEarned,
+      nightmareXp: nightmareXpEarned,
+      xp: totalXp,
+      doubled: false,
+      won: result.won,
+    };
+
     const updated = this.saveProfile({
       ...current,
       level: afterLevel,
       xp: afterXp,
+      soulShards: current.soulShards + shardReward.totalShards,
+      bloodKeys: current.bloodKeys + bloodKeysEarned,
+      nightmareXp: nextNightmareXp,
+      winStreak: winStreakAfter,
+      restorableWinStreak,
+      unlockedCosmeticIds,
+      lastMatchRewards,
       stats: {
         matchesPlayed: current.stats.matchesPlayed + 1,
         wins: current.stats.wins + (result.won ? 1 : 0),
@@ -450,7 +907,152 @@ export class AccountStorageService {
       rankUnlocked: afterRankTitle !== beforeRankTitle,
     };
 
-    return { profile: updated, summary };
+    const metaRewards: PostMatchMetaSummary = {
+      soulShardsEarned: shardReward.totalShards,
+      shardBreakdown: shardReward.items,
+      bloodKeysEarned,
+      nightmareXpEarned,
+      beforeNightmare,
+      afterNightmare,
+      newlyUnlockedCosmeticIds,
+      winStreakBefore,
+      winStreakAfter,
+      bounty,
+      canKeepStreak: !result.won && winStreakBefore > 0,
+      canDoubleRewards:
+        shardReward.totalShards > 0 ||
+        bloodKeysEarned > 0 ||
+        nightmareXpEarned > 0 ||
+        totalXp > 0,
+    };
+
+    return { profile: updated, summary, metaRewards };
+  }
+
+  applyPostMatchRewards(
+    result: MatchEndResult,
+    riskStats?: Partial<MatchRiskStats>,
+  ): {
+    profile: PlayerProfile;
+    summary: MatchXpSummary;
+    metaRewards: PostMatchMetaSummary;
+  } {
+    return this.recordMatchResult(result, riskStats);
+  }
+
+  keepStreak():
+    | { ok: true; restoredStreak: number; profile: PlayerProfile }
+    | { ok: false; error: string } {
+    const current = this.getProfile();
+    if (current.winStreak > 0 || current.restorableWinStreak <= 0) {
+      return { ok: false, error: 'No broken win streak to restore.' };
+    }
+    const restoredStreak = current.restorableWinStreak;
+    const updated = this.saveProfile({
+      ...current,
+      winStreak: restoredStreak,
+      restorableWinStreak: 0,
+    });
+    return { ok: true, restoredStreak, profile: updated };
+  }
+
+  async keepStreakWithAd(): Promise<
+    | { ok: true; restoredStreak: number; profile: PlayerProfile }
+    | { ok: false; error: string }
+  > {
+    const current = this.getProfile();
+    if (current.winStreak > 0 || current.restorableWinStreak <= 0) {
+      return { ok: false, error: 'No broken win streak to restore.' };
+    }
+    const adCompleted = await requestRewardedAd('keep_streak');
+    if (!adCompleted) {
+      return { ok: false, error: 'Rewarded ad was not completed.' };
+    }
+    return this.keepStreak();
+  }
+
+  doubleLastMatchRewards():
+    | {
+        ok: true;
+        profile: PlayerProfile;
+        bonus: { soulShards: number; bloodKeys: number; nightmareXp: number; xp: number };
+        newlyUnlockedCosmeticIds: string[];
+      }
+    | { ok: false; error: string } {
+    const current = this.getProfile();
+    const last = current.lastMatchRewards;
+    if (!last) {
+      return { ok: false, error: 'No recent match rewards to double.' };
+    }
+    if (last.doubled) {
+      return { ok: false, error: 'Last match rewards have already been doubled.' };
+    }
+
+    const { level: nextLevel, xp: nextXp } = normalizeLevelAndXp(
+      current.level,
+      current.xp + last.xp,
+    );
+    const nextNightmareXp = current.nightmareXp + last.nightmareXp;
+    const afterNightmare = getNightmareProgress(nextNightmareXp);
+    const milestoneCosmetics = getUnlockedCosmeticsForLevel(afterNightmare.level).map(
+      (c) => c.id,
+    );
+    const existingCosmetics = new Set(current.unlockedCosmeticIds);
+    const newlyUnlockedCosmeticIds = milestoneCosmetics.filter(
+      (id) => !existingCosmetics.has(id),
+    );
+    const unlockedCosmeticIds = Array.from(
+      new Set([...current.unlockedCosmeticIds, ...milestoneCosmetics]),
+    );
+
+    const updated = this.saveProfile({
+      ...current,
+      level: nextLevel,
+      xp: nextXp,
+      soulShards: current.soulShards + last.soulShards,
+      bloodKeys: current.bloodKeys + last.bloodKeys,
+      nightmareXp: nextNightmareXp,
+      unlockedCosmeticIds,
+      lastMatchRewards: {
+        ...last,
+        doubled: true,
+      },
+    });
+
+    return {
+      ok: true,
+      profile: updated,
+      bonus: {
+        soulShards: last.soulShards,
+        bloodKeys: last.bloodKeys,
+        nightmareXp: last.nightmareXp,
+        xp: last.xp,
+      },
+      newlyUnlockedCosmeticIds,
+    };
+  }
+
+  async doubleLastMatchRewardsWithAd(): Promise<
+    | {
+        ok: true;
+        profile: PlayerProfile;
+        bonus: { soulShards: number; bloodKeys: number; nightmareXp: number; xp: number };
+        newlyUnlockedCosmeticIds: string[];
+      }
+    | { ok: false; error: string }
+  > {
+    const current = this.getProfile();
+    if (!current.lastMatchRewards) {
+      return { ok: false, error: 'No recent match rewards to double.' };
+    }
+    if (current.lastMatchRewards.doubled) {
+      return { ok: false, error: 'Last match rewards have already been doubled.' };
+    }
+    const adCompleted = await requestRewardedAd('double_rewards');
+    if (!adCompleted) {
+      return { ok: false, error: 'Rewarded ad was not completed.' };
+    }
+    return this.doubleLastMatchRewards();
   }
 
   exportSaveCode(profile: PlayerProfile = this.getProfile()): string {
@@ -468,6 +1070,19 @@ export class AccountStorageService {
         profile.stats.totalDamageDealt,
         profile.stats.bestSurvivalTime,
       ],
+      m: {
+        ss: profile.soulShards,
+        bk: profile.bloodKeys,
+        nx: profile.nightmareXp,
+        ws: profile.winStreak,
+        uc: profile.unlockedContractIds,
+        ul: profile.unlockedLoadoutIds,
+        esp: profile.equippedSurvivorPerk,
+        emr: profile.equippedMonsterRelic,
+        uco: profile.unlockedCosmeticIds,
+        ec: profile.equippedCosmetics,
+        pbo: profile.pendingBloodOffering,
+      },
     };
     return `${SAVE_CODE_PREFIX}${toBase64Utf8(JSON.stringify(compact))}`;
   }
@@ -495,6 +1110,10 @@ export class AccountStorageService {
       let candidate: unknown = parsed;
       if (parsed.v === 1 && Array.isArray(parsed.s) && parsed.s.length >= 6) {
         const s = parsed.s as unknown[];
+        const m =
+          parsed.m && typeof parsed.m === 'object'
+            ? (parsed.m as Record<string, unknown>)
+            : null;
         candidate = {
           version: 1,
           callsign: parsed.c,
@@ -509,6 +1128,21 @@ export class AccountStorageService {
             totalDamageDealt: s[4],
             bestSurvivalTime: s[5],
           },
+          ...(m
+            ? {
+                soulShards: m.ss,
+                bloodKeys: m.bk,
+                nightmareXp: m.nx,
+                winStreak: m.ws,
+                unlockedContractIds: m.uc,
+                unlockedLoadoutIds: m.ul,
+                equippedSurvivorPerk: m.esp,
+                equippedMonsterRelic: m.emr,
+                unlockedCosmeticIds: m.uco,
+                equippedCosmetics: m.ec,
+                pendingBloodOffering: m.pbo,
+              }
+            : {}),
         };
       } else if (parsed.version !== 1 || typeof parsed.callsign !== 'string') {
         return { ok: false, error: 'Unrecognized save code.' };

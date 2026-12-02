@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { playSirenCue, playTelegraphCue } from '../game/audio';
 import { Config } from '../game/config';
 import type {
   BannerTone,
@@ -7,7 +8,9 @@ import type {
   EventFeedTone,
   GameCommand,
   HudSnapshot,
+  MonsterEvoId,
   MonsterSkillKey,
+  NightEventId,
 } from '../game/types';
 import {
   BedIcon,
@@ -69,6 +72,61 @@ function renderStructureIcon(icon?: DrawerActionItem['icon']) {
   }
 }
 
+const MONSTER_EVO_META: Record<
+  MonsterEvoId,
+  { name: string; tag: string; desc: string; border: string; badge: string }
+> = {
+  emp_roar: {
+    name: 'EMP ROAR',
+    tag: 'PASSIVE',
+    desc: 'Blackout stuns all Survivor turrets for 4s',
+    border: 'border-purple-400/80 bg-[#1a0b2e]/95',
+    badge: 'text-purple-300',
+  },
+  trap_stalker: {
+    name: 'TRAP STALKER',
+    tag: 'PASSIVE',
+    desc: 'Drop & Ruin thieves leave 8s trails (+20% SPD)',
+    border: 'border-rose-400/80 bg-[#2d0914]/95',
+    badge: 'text-rose-300',
+  },
+  siege_breaker: {
+    name: 'SIEGE BREAKER',
+    tag: 'PASSIVE',
+    desc: 'Every 4th door hit deals 2X dmg + screen shake',
+    border: 'border-amber-400/80 bg-[#2b1806]/95',
+    badge: 'text-amber-300',
+  },
+  phantom_step: {
+    name: 'PHANTOM STEP',
+    tag: 'ACTIVE • 22s CD',
+    desc: '3s spectral phase immune to turret fire',
+    border: 'border-cyan-400/80 bg-[#07212c]/95',
+    badge: 'text-cyan-300',
+  },
+};
+
+const NIGHT_EVENT_TELEGRAPH_LABEL: Record<NightEventId, string> = {
+  door_rust: 'DOOR RUST INCOMING',
+  greed_fog: 'GREED FOG',
+  blood_moon: 'BLOOD MOON',
+};
+
+const NIGHT_EVENT_ACTIVE_LABEL: Record<NightEventId, { title: string; style: string }> = {
+  door_rust: {
+    title: 'DOOR RUST • DRONES 50%',
+    style: 'border-amber-400 bg-[#2b1506]/96 text-amber-100 shadow-[0_6px_18px_rgba(245,158,11,0.5)]',
+  },
+  greed_fog: {
+    title: 'GREED FOG • PACKS SPAWNED',
+    style: 'border-emerald-400 bg-[#07241a]/96 text-emerald-100 shadow-[0_6px_18px_rgba(16,185,129,0.5)]',
+  },
+  blood_moon: {
+    title: 'BLOOD MOON • 2X CASH & FRENZY',
+    style: 'border-rose-400 bg-[#3a0714]/96 text-rose-100 shadow-[0_6px_18px_rgba(244,63,94,0.55)]',
+  },
+};
+
 function formatClock(totalSeconds: number): string {
   const safe = Math.max(0, totalSeconds);
   const mins = Math.floor(safe / 60);
@@ -126,7 +184,9 @@ export function GameHud({
             ? 'door'
             : `${hud.drawer.title}::${hud.drawer.layout ?? 'std'}`
     : null;
-  const [showBaitTargets, setShowBaitTargets] = useState(false);
+  const [sabotageTargetMode, setSabotageTargetMode] = useState<'bait' | 'powerCut' | null>(null);
+  const prevTelegraphIdRef = useRef<string | null>(null);
+  const prevSirenCountRef = useRef<number>(0);
 
   if (drawerKey !== prevDrawerKeyRef.current) {
     prevDrawerKeyRef.current = drawerKey;
@@ -134,8 +194,24 @@ export function GameHud({
   }
 
   useEffect(() => {
-    setShowBaitTargets(false);
+    setSabotageTargetMode(null);
   }, [drawerKey]);
+
+  const telegraphId = hud.nightEventTelegraph?.id ?? null;
+  useEffect(() => {
+    if (telegraphId && telegraphId !== prevTelegraphIdRef.current) {
+      playTelegraphCue(muted);
+    }
+    prevTelegraphIdRef.current = telegraphId;
+  }, [telegraphId, muted]);
+
+  const sirenCount = hud.activeSirens.length;
+  useEffect(() => {
+    if (sirenCount > prevSirenCountRef.current) {
+      playSirenCue(muted);
+    }
+    prevSirenCountRef.current = sirenCount;
+  }, [sirenCount, muted]);
 
   const isDrawerGuarded = () =>
     drawerOpenedAtRef.current > 0 &&
@@ -216,7 +292,11 @@ export function GameHud({
   return (
     <div
       data-testid="game-hud"
-      className="absolute inset-0 z-15 pointer-events-none flex flex-col justify-between p-2.5"
+      className={`absolute inset-0 z-15 pointer-events-none flex flex-col justify-between p-2.5 ${
+        hud.defenderScreenShake && hud.playerRole === 'survivor'
+          ? 'ring-2 ring-inset ring-rose-500/80'
+          : ''
+      }`}
     >
       {/* TOP CLUSTER + NON-OVERLAPPING NOTIFICATION STACK */}
       <div className="flex flex-col gap-1.5">
@@ -329,6 +409,64 @@ export function GameHud({
                 >
                   Return
                 </button>
+              </div>
+            )}
+
+            {hud.nightEventTelegraph && (
+              <div
+                data-testid="telegraph-warning-banner"
+                className="animate-pulse rounded-lg px-2.5 py-1.5 text-[10.5px] font-black tracking-wide shadow-[0_6px_20px_rgba(244,63,94,0.55)] border-2 border-amber-300 bg-[#3d0816]/96 text-amber-100 max-w-full leading-snug"
+              >
+                {NIGHT_EVENT_TELEGRAPH_LABEL[hud.nightEventTelegraph.id]} •{' '}
+                {hud.nightEventTelegraph.timer.toFixed(1)}s
+              </div>
+            )}
+
+            {!hud.nightEventTelegraph && hud.nightEvent && (
+              <div
+                data-testid="night-event-active-banner"
+                className={`rounded-lg px-2.5 py-1 text-[10px] font-black tracking-wide border max-w-full leading-snug ${NIGHT_EVENT_ACTIVE_LABEL[hud.nightEvent.id].style}`}
+              >
+                {NIGHT_EVENT_ACTIVE_LABEL[hud.nightEvent.id].title}{' '}
+                {Math.max(1, Math.ceil(hud.nightEvent.timer))}s
+              </div>
+            )}
+
+            {hud.activeSirens.length > 0 && (
+              <div
+                data-testid="mimic-siren-banner"
+                className="animate-pulse rounded-lg px-2.5 py-1.5 text-[10.5px] font-black tracking-wide shadow-[0_6px_20px_rgba(225,29,72,0.65)] border-2 border-rose-400 bg-[#4c0519]/96 text-rose-100 max-w-full leading-snug"
+              >
+                {hud.survivorSirenT > 0
+                  ? `MIMIC SIREN! EXPOSED ${Math.ceil(hud.survivorSirenT)}s`
+                  : `MIMIC SIREN! ${Math.ceil(hud.activeSirens[0].timer)}s`}
+              </div>
+            )}
+
+            {hud.survivorStunT > 0 && (
+              <div
+                data-testid="survivor-stun-banner"
+                className="rounded-lg px-2.5 py-1 text-[10px] font-black tracking-wide border border-amber-400 bg-[#2a1705]/95 text-amber-200 max-w-full leading-snug"
+              >
+                STUNNED! {hud.survivorStunT.toFixed(1)}s
+              </div>
+            )}
+
+            {hud.blackoutT > 0 && (
+              <div
+                data-testid="blackout-alert-banner"
+                className="animate-pulse rounded-lg px-2.5 py-1 text-[10px] font-black tracking-wide shadow-[0_6px_18px_rgba(124,58,237,0.5)] border border-purple-400 bg-[#1a092c]/95 text-purple-100 max-w-full leading-snug"
+              >
+                BLACKOUT SHROUD ACTIVE! {Math.ceil(hud.blackoutT)}s
+              </div>
+            )}
+
+            {hud.supplyDrop?.active && (
+              <div
+                data-testid="supply-drop-alert-banner"
+                className="rounded-lg px-2.5 py-1 text-[10px] font-black tracking-wide shadow-[0_6px_18px_rgba(245,158,11,0.45)] border border-amber-400 bg-[#2a1a06]/95 text-amber-200 max-w-full leading-snug"
+              >
+                CURSED DROP SPAWNED! {Math.max(1, Math.ceil(hud.supplyDrop.timer))}s
               </div>
             )}
 
@@ -611,104 +749,277 @@ export function GameHud({
                 const sellItem = hud.drawer.items[0];
                 const canUseBait =
                   bm.baitCd <= 0 && bm.cash >= bm.baitCost && bm.rivals.length > 0;
+                const canUsePowerCut =
+                  bm.sabotageUnlocked &&
+                  bm.powerCutCd <= 0 &&
+                  bm.cash >= bm.powerCutCost &&
+                  bm.rivals.length > 0;
+                const canUseMimic =
+                  bm.sabotageUnlocked &&
+                  bm.mimicCrateCd <= 0 &&
+                  !bm.mimicCrateActive &&
+                  bm.emeralds >= bm.mimicCrateCost;
                 const baitIsActive = bm.baitActiveRoomId !== null && bm.baitActiveTimer > 0;
+                const showTargetPicker =
+                  (sabotageTargetMode === 'bait' && bm.baitCd <= 0 && bm.rivals.length > 0) ||
+                  (sabotageTargetMode === 'powerCut' &&
+                    bm.sabotageUnlocked &&
+                    bm.powerCutCd <= 0 &&
+                    bm.rivals.length > 0);
                 return (
                   <div data-testid="black-market-panel" className="flex flex-col gap-1.5">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {sellItem && (
+                    {!bm.sabotageUnlocked ? (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {sellItem && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            data-testid="drawer-action-sell-emerald"
+                            disabled={!sellItem.enabled || !sellItem.command}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              if (isDrawerGuarded()) return;
+                              if (sellItem.command && sellItem.enabled) onDispatch(sellItem.command);
+                              e.currentTarget.blur();
+                            }}
+                            className={`flex flex-col justify-between gap-0.5 text-left px-2.5 py-2 rounded-lg border transition-transform min-h-[58px] ${
+                              sellItem.enabled && sellItem.command
+                                ? 'bg-[#07221b]/95 border-emerald-400/55 text-emerald-50 cursor-pointer active:scale-95 hover:border-emerald-300'
+                                : 'bg-slate-900/70 border-white/8 text-slate-400 opacity-50 cursor-not-allowed'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 w-full">
+                              <span className="text-[11px] font-extrabold leading-tight truncate">
+                                {sellItem.title}
+                              </span>
+                              <span className="text-[10.5px] font-black font-mono-num text-emerald-400 shrink-0">
+                                {sellItem.costLabel}
+                              </span>
+                            </div>
+                            <span className="text-[9px] text-emerald-200/75 leading-tight">
+                              {sellItem.subtitle}
+                            </span>
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           tabIndex={-1}
-                          data-testid="drawer-action-sell-emerald"
-                          disabled={!sellItem.enabled || !sellItem.command}
+                          data-testid="blood-bait-orb-btn"
+                          disabled={!canUseBait && sabotageTargetMode !== 'bait'}
                           onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
                             e.preventDefault();
                             if (isDrawerGuarded()) return;
-                            if (sellItem.command && sellItem.enabled) onDispatch(sellItem.command);
+                            if (!canUseBait && sabotageTargetMode !== 'bait') return;
+                            setSabotageTargetMode((prev) => (prev === 'bait' ? null : 'bait'));
                             e.currentTarget.blur();
                           }}
                           className={`flex flex-col justify-between gap-0.5 text-left px-2.5 py-2 rounded-lg border transition-transform min-h-[58px] ${
-                            sellItem.enabled && sellItem.command
-                              ? 'bg-[#07221b]/95 border-emerald-400/55 text-emerald-50 cursor-pointer active:scale-95 hover:border-emerald-300'
-                              : 'bg-slate-900/70 border-white/8 text-slate-400 opacity-50 cursor-not-allowed'
+                            sabotageTargetMode === 'bait'
+                              ? 'bg-rose-900/85 border-rose-300 text-white cursor-pointer active:scale-95 shadow-[0_0_16px_rgba(244,63,94,0.45)]'
+                              : canUseBait
+                                ? 'bg-[#2c0814]/95 border-rose-500/70 text-rose-50 cursor-pointer active:scale-95 hover:border-rose-400'
+                                : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1 w-full">
-                            <span className="text-[11px] font-extrabold leading-tight truncate">
-                              {sellItem.title}
+                            <span className="text-[11px] font-black tracking-wide leading-tight truncate text-rose-100">
+                              BLOOD BAIT ORB
+                            </span>
+                            <span
+                              className={`text-[10.5px] font-black font-mono-num shrink-0 ${
+                                bm.baitCd > 0
+                                  ? 'text-amber-300'
+                                  : bm.cash >= bm.baitCost
+                                    ? 'text-rose-300'
+                                    : 'text-slate-400'
+                              }`}
+                            >
+                              {bm.baitCd > 0 ? `${bm.baitCd}s` : `$${bm.baitCost}`}
+                            </span>
+                          </div>
+                          <span className="text-[9px] text-rose-200/80 leading-tight truncate">
+                            {bm.baitCd > 0
+                              ? baitIsActive
+                                ? `Active (${bm.baitActiveTimer}s) • Recharging`
+                                : `Cooldown ${bm.baitCd}s`
+                              : bm.rivals.length === 0
+                                ? 'No rival rooms alive'
+                                : sabotageTargetMode === 'bait'
+                                  ? 'Tap a rival room below'
+                                  : 'Lure Monster to rival room'}
+                          </span>
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        {sellItem && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            data-testid="drawer-action-sell-emerald"
+                            disabled={!sellItem.enabled || !sellItem.command}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              if (isDrawerGuarded()) return;
+                              if (sellItem.command && sellItem.enabled) onDispatch(sellItem.command);
+                              e.currentTarget.blur();
+                            }}
+                            className={`flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-lg border transition-transform min-h-[38px] ${
+                              sellItem.enabled && sellItem.command
+                                ? 'bg-[#07221b]/95 border-emerald-400/55 text-emerald-50 cursor-pointer active:scale-95 hover:border-emerald-300'
+                                : 'bg-slate-900/70 border-white/8 text-slate-400 opacity-50 cursor-not-allowed'
+                            }`}
+                          >
+                            <span className="text-[10.5px] font-extrabold truncate">
+                              {sellItem.title} • {sellItem.subtitle}
                             </span>
                             <span className="text-[10.5px] font-black font-mono-num text-emerald-400 shrink-0">
                               {sellItem.costLabel}
                             </span>
-                          </div>
-                          <span className="text-[9px] text-emerald-200/75 leading-tight">
-                            {sellItem.subtitle}
-                          </span>
-                        </button>
-                      )}
+                          </button>
+                        )}
 
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        data-testid="blood-bait-orb-btn"
-                        disabled={!canUseBait && !showBaitTargets}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          if (isDrawerGuarded()) return;
-                          if (!canUseBait && !showBaitTargets) return;
-                          setShowBaitTargets((prev) => !prev);
-                          e.currentTarget.blur();
-                        }}
-                        className={`flex flex-col justify-between gap-0.5 text-left px-2.5 py-2 rounded-lg border transition-transform min-h-[58px] ${
-                          showBaitTargets
-                            ? 'bg-rose-900/85 border-rose-300 text-white cursor-pointer active:scale-95 shadow-[0_0_16px_rgba(244,63,94,0.45)]'
-                            : canUseBait
-                              ? 'bg-[#2c0814]/95 border-rose-500/70 text-rose-50 cursor-pointer active:scale-95 hover:border-rose-400'
-                              : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1 w-full">
-                          <span className="text-[11px] font-black tracking-wide leading-tight truncate text-rose-100">
-                            BLOOD BAIT ORB
-                          </span>
-                          <span
-                            className={`text-[10.5px] font-black font-mono-num shrink-0 ${
-                              bm.baitCd > 0
-                                ? 'text-amber-300'
-                                : bm.cash >= bm.baitCost
-                                  ? 'text-rose-300'
-                                  : 'text-slate-400'
+                        <div data-testid="sabotage-strip" className="grid grid-cols-3 gap-1.5">
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            data-testid="blood-bait-orb-btn"
+                            disabled={!canUseBait && sabotageTargetMode !== 'bait'}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              if (isDrawerGuarded()) return;
+                              if (!canUseBait && sabotageTargetMode !== 'bait') return;
+                              setSabotageTargetMode((prev) => (prev === 'bait' ? null : 'bait'));
+                              e.currentTarget.blur();
+                            }}
+                            className={`flex flex-col justify-between gap-0.5 text-left px-2 py-2 rounded-lg border transition-transform min-h-[56px] ${
+                              sabotageTargetMode === 'bait'
+                                ? 'bg-rose-900/85 border-rose-300 text-white cursor-pointer active:scale-95'
+                                : canUseBait
+                                  ? 'bg-[#2c0814]/95 border-rose-500/70 text-rose-50 cursor-pointer active:scale-95 hover:border-rose-400'
+                                  : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
                             }`}
                           >
-                            {bm.baitCd > 0 ? `${bm.baitCd}s` : `$${bm.baitCost}`}
-                          </span>
-                        </div>
-                        <span className="text-[9px] text-rose-200/80 leading-tight truncate">
-                          {bm.baitCd > 0
-                            ? baitIsActive
-                              ? `Active (${bm.baitActiveTimer}s) • Recharging`
-                              : `Cooldown ${bm.baitCd}s`
-                            : bm.rivals.length === 0
-                              ? 'No rival rooms alive'
-                              : showBaitTargets
-                                ? 'Tap a rival room below'
-                                : 'Lure Monster to rival room'}
-                        </span>
-                      </button>
-                    </div>
+                            <span className="text-[9.5px] font-black tracking-wide leading-tight truncate text-rose-100">
+                              BLOOD BAIT
+                            </span>
+                            <span className="text-[10px] font-black font-mono-num text-rose-300">
+                              {bm.baitCd > 0 ? `${bm.baitCd}s` : `$${bm.baitCost}`}
+                            </span>
+                            <span className="text-[8px] text-rose-200/75 truncate">
+                              {baitIsActive ? `ON ${bm.baitActiveTimer}s` : 'Lure Boss'}
+                            </span>
+                          </button>
 
-                    {showBaitTargets && bm.baitCd <= 0 && bm.rivals.length > 0 && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            data-testid="sabotage-power-cut-btn"
+                            disabled={!canUsePowerCut && sabotageTargetMode !== 'powerCut'}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              if (isDrawerGuarded()) return;
+                              if (!canUsePowerCut && sabotageTargetMode !== 'powerCut') return;
+                              setSabotageTargetMode((prev) =>
+                                prev === 'powerCut' ? null : 'powerCut',
+                              );
+                              e.currentTarget.blur();
+                            }}
+                            className={`flex flex-col justify-between gap-0.5 text-left px-2 py-2 rounded-lg border transition-transform min-h-[56px] ${
+                              sabotageTargetMode === 'powerCut'
+                                ? 'bg-cyan-900/85 border-cyan-300 text-white cursor-pointer active:scale-95'
+                                : canUsePowerCut
+                                  ? 'bg-[#071f2e]/95 border-cyan-400/70 text-cyan-50 cursor-pointer active:scale-95 hover:border-cyan-300'
+                                  : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
+                            }`}
+                          >
+                            <span className="text-[9.5px] font-black tracking-wide leading-tight truncate text-cyan-100">
+                              POWER CUT
+                            </span>
+                            <span className="text-[10px] font-black font-mono-num text-cyan-300">
+                              {bm.powerCutCd > 0 ? `${bm.powerCutCd}s` : `$${bm.powerCutCost}`}
+                            </span>
+                            <span className="text-[8px] text-cyan-200/75 truncate">
+                              {bm.powerCutDur}s Disable
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            data-testid="sabotage-mimic-btn"
+                            disabled={!canUseMimic}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              if (isDrawerGuarded()) return;
+                              if (!canUseMimic) return;
+                              setSabotageTargetMode(null);
+                              onDispatch({ type: 'sabotageMimicCrate' });
+                              e.currentTarget.blur();
+                            }}
+                            className={`flex flex-col justify-between gap-0.5 text-left px-2 py-2 rounded-lg border transition-transform min-h-[56px] ${
+                              bm.mimicCrateActive
+                                ? 'bg-amber-900/55 border-amber-400/75 text-amber-100 cursor-not-allowed'
+                                : canUseMimic
+                                  ? 'bg-[#2a1905]/95 border-amber-400/75 text-amber-50 cursor-pointer active:scale-95 hover:border-amber-300'
+                                  : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
+                            }`}
+                          >
+                            <span className="text-[9.5px] font-black tracking-wide leading-tight truncate text-amber-100">
+                              MIMIC
+                            </span>
+                            <span className="text-[10px] font-black font-mono-num text-amber-300">
+                              {bm.mimicCrateActive
+                                ? 'ARMED'
+                                : bm.mimicCrateCd > 0
+                                  ? `${bm.mimicCrateCd}s`
+                                  : `${bm.mimicCrateCost}💎`}
+                            </span>
+                            <span className="text-[8px] text-amber-200/75 truncate">
+                              2s Stun Trap
+                            </span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+
+                    {showTargetPicker && (
                       <div
-                        data-testid="blood-bait-targets"
-                        className="flex flex-col gap-1 pt-1 border-t border-rose-500/30"
+                        data-testid={
+                          sabotageTargetMode === 'powerCut'
+                            ? 'power-cut-targets'
+                            : 'blood-bait-targets'
+                        }
+                        className={`flex flex-col gap-1 pt-1 border-t ${
+                          sabotageTargetMode === 'powerCut'
+                            ? 'border-cyan-500/35'
+                            : 'border-rose-500/30'
+                        }`}
                       >
                         <div className="flex items-center justify-between px-0.5">
-                          <span className="text-[9.5px] font-black tracking-wider text-rose-300 uppercase">
-                            Select Target Room (${bm.baitCost})
+                          <span
+                            className={`text-[9.5px] font-black tracking-wider uppercase ${
+                              sabotageTargetMode === 'powerCut'
+                                ? 'text-cyan-300'
+                                : 'text-rose-300'
+                            }`}
+                          >
+                            {sabotageTargetMode === 'powerCut'
+                              ? `Power Cut Target ($${bm.powerCutCost})`
+                              : `Blood Bait Target ($${bm.baitCost})`}
                           </span>
                           <button
                             type="button"
@@ -717,7 +1028,7 @@ export function GameHud({
                             onClick={(e) => {
                               e.stopPropagation();
                               e.preventDefault();
-                              setShowBaitTargets(false);
+                              setSabotageTargetMode(null);
                               e.currentTarget.blur();
                             }}
                             className="text-[9.5px] font-bold text-slate-300 hover:text-white px-1.5 py-0.5 rounded bg-white/8 cursor-pointer"
@@ -726,41 +1037,64 @@ export function GameHud({
                           </button>
                         </div>
                         <div className="grid grid-cols-1 gap-1.5">
-                          {bm.rivals.map((rival) => (
-                            <button
-                              key={rival.roomId}
-                              type="button"
-                              tabIndex={-1}
-                              data-testid={`blood-bait-target-${rival.roomId}`}
-                              disabled={!canUseBait}
-                              onPointerDown={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                e.preventDefault();
-                                if (isDrawerGuarded()) return;
-                                if (!canUseBait) return;
-                                onDispatch({ type: 'throwBloodBait', targetRoomId: rival.roomId });
-                                setShowBaitTargets(false);
-                                e.currentTarget.blur();
-                              }}
-                              className={`flex items-center justify-between gap-2 px-3 py-2 min-h-[42px] rounded-lg border text-left transition-transform ${
-                                canUseBait
-                                  ? 'bg-[#380b19]/95 border-rose-500/60 text-rose-50 hover:border-rose-300 cursor-pointer active:scale-97'
-                                  : 'bg-slate-900/70 border-white/10 text-slate-400 opacity-50 cursor-not-allowed'
-                              }`}
-                            >
-                              <span className="text-[11px] font-extrabold truncate">
-                                Target {rival.ownerName}&apos;s Room
-                              </span>
-                              <span className="text-[9.5px] font-bold font-mono-num text-rose-200/90 shrink-0">
-                                {rival.isBaited
-                                  ? 'BAITED'
-                                  : rival.doorBroken
-                                    ? 'BREACHED'
-                                    : `Door L${rival.doorLv}`}
-                              </span>
-                            </button>
-                          ))}
+                          {bm.rivals.map((rival) => {
+                            const isCutMode = sabotageTargetMode === 'powerCut';
+                            const enabled = isCutMode ? canUsePowerCut : canUseBait;
+                            return (
+                              <button
+                                key={rival.roomId}
+                                type="button"
+                                tabIndex={-1}
+                                data-testid={
+                                  isCutMode
+                                    ? `power-cut-target-${rival.roomId}`
+                                    : `blood-bait-target-${rival.roomId}`
+                                }
+                                disabled={!enabled}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  if (isDrawerGuarded() || !enabled) return;
+                                  onDispatch(
+                                    isCutMode
+                                      ? { type: 'sabotagePowerCut', targetRoomId: rival.roomId }
+                                      : { type: 'throwBloodBait', targetRoomId: rival.roomId },
+                                  );
+                                  setSabotageTargetMode(null);
+                                  e.currentTarget.blur();
+                                }}
+                                className={`flex items-center justify-between gap-2 px-3 py-2 min-h-[42px] rounded-lg border text-left transition-transform ${
+                                  enabled
+                                    ? isCutMode
+                                      ? 'bg-[#092436]/95 border-cyan-500/60 text-cyan-50 hover:border-cyan-300 cursor-pointer active:scale-97'
+                                      : 'bg-[#380b19]/95 border-rose-500/60 text-rose-50 hover:border-rose-300 cursor-pointer active:scale-97'
+                                    : 'bg-slate-900/70 border-white/10 text-slate-400 opacity-50 cursor-not-allowed'
+                                }`}
+                              >
+                                <span className="text-[11px] font-extrabold truncate">
+                                  Target {rival.ownerName}&apos;s Room
+                                </span>
+                                <span
+                                  className={`text-[9.5px] font-bold font-mono-num shrink-0 ${
+                                    isCutMode ? 'text-cyan-200/90' : 'text-rose-200/90'
+                                  }`}
+                                >
+                                  {isCutMode
+                                    ? (rival.powerCutT ?? 0) > 0
+                                      ? `NO PWR ${rival.powerCutT}s`
+                                      : rival.doorBroken
+                                        ? 'BREACHED'
+                                        : `Door L${rival.doorLv}`
+                                    : rival.isBaited
+                                      ? 'BAITED'
+                                      : rival.doorBroken
+                                        ? 'BREACHED'
+                                        : `Door L${rival.doorLv}`}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -1017,86 +1351,229 @@ export function GameHud({
           </div>
         )}
 
-        {/* MONSTER SKILL BAR */}
-        {hud.playerRole === 'monster' && mons && (
-          <div
-            data-testid="monster-bar"
-            className="pointer-events-none flex items-end justify-between gap-2"
-          >
-            <div className="pointer-events-auto bg-[#090d16]/92 border border-rose-500/35 rounded-xl px-2.5 py-2 w-[114px]">
-              <div className="flex items-center justify-between text-[9.5px] font-extrabold font-mono-num text-rose-300 mb-1">
-                <span>LV.{mons.lv}</span>
-                <span>{mons.isMaxLv ? 'MAX' : `${mons.xp}/${mons.nextXp}`}</span>
+        {/* MONSTER EVOLUTION 2-CARD OVERLAY (4s NON-PAUSING) */}
+        {hud.mode === 'PLAYING' &&
+          hud.playerRole === 'monster' &&
+          !hud.monsterEvoOffer.resolved &&
+          hud.monsterEvoOffer.options.length > 0 && (
+            <div
+              data-testid="monster-evo-overlay"
+              className="pointer-events-auto rounded-xl border border-rose-500/70 bg-[#0c0814]/96 p-2 shadow-[0_10px_28px_rgba(0,0,0,0.85)] flex flex-col gap-1.5"
+            >
+              <div className="flex items-center justify-between px-0.5">
+                <span className="text-[10.5px] font-black tracking-wider text-rose-200 uppercase">
+                  MONSTER EVOLUTION • TIER {hud.monsterEvoOffer.tier ?? 1}
+                </span>
+                <span className="text-[10.5px] font-black font-mono-num text-amber-300">
+                  {Math.max(0, hud.monsterEvoOffer.timer).toFixed(1)}s
+                </span>
               </div>
-              <div className="h-1.5 bg-white/12 rounded-full overflow-hidden">
+              <div className="h-1 w-full bg-white/10 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-rose-500 transition-[width] duration-150"
+                  className="h-full bg-gradient-to-r from-rose-500 to-amber-400 transition-[width] duration-75"
                   style={{
-                    width: mons.isMaxLv
-                      ? '100%'
-                      : `${Math.min(100, (mons.xp / Math.max(1, mons.nextXp)) * 100)}%`,
+                    width: `${Math.max(0, Math.min(100, (hud.monsterEvoOffer.timer / 4) * 100))}%`,
                   }}
                 />
               </div>
-            </div>
-
-            <div className="pointer-events-auto flex items-center gap-2">
-              {(
-                [
-                  { key: 'roar', label: 'ROAR', icon: <RoarIcon className="w-4 h-4" /> },
-                  { key: 'frenzy', label: 'FRENZY', icon: <FrenzyIcon className="w-4 h-4" /> },
-                  { key: 'dash', label: 'DASH', icon: <DashIcon className="w-4 h-4" /> },
-                ] as Array<{ key: MonsterSkillKey; label: string; icon: React.ReactNode }>
-              ).map((sk) => {
-                const state = mons.skills[sk.key];
-                const locked = hud.phase === 'PREP';
-                const onCd = locked || state.cd > 0;
-                const isActive = state.act > 0;
-                return (
-                  <button
-                    key={sk.key}
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={`${sk.label} skill`}
-                    onClick={(e) => {
-                      onDispatch({ type: 'useSkill', skill: sk.key });
-                      e.currentTarget.blur();
-                    }}
-                    className={`relative w-[50px] h-[50px] rounded-full border-2 flex flex-col items-center justify-center gap-0.5 text-white overflow-hidden cursor-pointer active:scale-92 transition-transform shadow-[0_5px_14px_rgba(0,0,0,0.68)] ${
-                      isActive
-                        ? 'bg-amber-700 border-amber-300'
-                        : 'bg-[#182235] border-white/25 hover:border-rose-400/70'
-                    }`}
-                  >
-                    {sk.icon}
-                    <span className="text-[7.5px] font-black tracking-wider leading-none">
-                      {sk.label}
-                    </span>
-                    {onCd && (
-                      <div className="absolute inset-0 bg-[#04070f]/82 flex items-center justify-center text-xs font-black font-mono-num text-rose-200 pointer-events-none">
-                        {locked ? 'LOCK' : state.cd}
+              <div className="grid grid-cols-2 gap-1.5">
+                {hud.monsterEvoOffer.options.map((evoId) => {
+                  const meta = MONSTER_EVO_META[evoId];
+                  return (
+                    <button
+                      key={evoId}
+                      type="button"
+                      tabIndex={-1}
+                      data-testid={`monster-evo-opt-${evoId}`}
+                      onClick={(e) => {
+                        onDispatch({ type: 'selectMonsterEvo', evoId });
+                        e.currentTarget.blur();
+                      }}
+                      className={`flex flex-col justify-between gap-1 text-left px-2.5 py-2 rounded-lg border cursor-pointer active:scale-96 transition-transform min-h-[64px] ${meta.border}`}
+                    >
+                      <div className="flex items-center justify-between gap-1 w-full">
+                        <span className="text-[10.5px] font-black tracking-wide text-white truncate">
+                          {meta.name}
+                        </span>
                       </div>
-                    )}
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label="Claw Attack"
-                onClick={(e) => {
-                  onDispatch({ type: 'attack' });
-                  e.currentTarget.blur();
-                }}
-                className="relative w-[58px] h-[58px] rounded-full border-2 border-rose-400 bg-[#b91538] hover:bg-[#d61a43] text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-92 transition-transform shadow-[0_6px_18px_rgba(225,29,72,0.5)]"
-              >
-                <ClawIcon className="w-5 h-5" />
-                <span className="text-[8px] font-black tracking-wider leading-none">CLAW</span>
-              </button>
+                      <span className={`text-[8px] font-black tracking-wider uppercase ${meta.badge}`}>
+                        {meta.tag}
+                      </span>
+                      <span className="text-[9px] text-slate-200/90 leading-snug">
+                        {meta.desc}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+
+        {/* MONSTER SKILL BAR */}
+        {hud.playerRole === 'monster' && mons && (() => {
+          const hasPhantom = mons.evolutions.includes('phantom_step');
+          const skillCircleSize = hasPhantom ? 'w-[39px] h-[39px]' : 'w-[44px] h-[44px]';
+          const clawCircleSize = hasPhantom ? 'w-[46px] h-[46px]' : 'w-[52px] h-[52px]';
+          return (
+            <div
+              data-testid="monster-bar"
+              className="pointer-events-none flex items-end justify-between gap-1"
+            >
+              <div
+                className={`pointer-events-auto bg-[#090d16]/92 border border-rose-500/35 rounded-xl px-1.5 py-1.5 shrink-0 ${
+                  hasPhantom ? 'w-[60px]' : 'w-[76px]'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[8.5px] font-extrabold font-mono-num text-rose-300 mb-0.5">
+                  <span>LV.{mons.lv}</span>
+                  {mons.evolutionStage > 0 ? (
+                    <span className="text-[7.5px] font-black text-rose-400">E{mons.evolutionStage}</span>
+                  ) : (
+                    <span>{mons.isMaxLv ? 'MAX' : `${mons.xp}/${mons.nextXp}`}</span>
+                  )}
+                </div>
+                <div className="h-1.5 bg-white/12 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-rose-500 transition-[width] duration-150"
+                    style={{
+                      width: mons.isMaxLv
+                        ? '100%'
+                        : `${Math.min(100, (mons.xp / Math.max(1, mons.nextXp)) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className={`pointer-events-auto flex items-center ${hasPhantom ? 'gap-1' : 'gap-1.5'}`}>
+                {(
+                  [
+                    { key: 'roar', label: 'ROAR', icon: <RoarIcon className="w-3.5 h-3.5" /> },
+                    { key: 'frenzy', label: 'FRENZY', icon: <FrenzyIcon className="w-3.5 h-3.5" /> },
+                    { key: 'dash', label: 'DASH', icon: <DashIcon className="w-3.5 h-3.5" /> },
+                  ] as Array<{ key: MonsterSkillKey; label: string; icon: React.ReactNode }>
+                ).map((sk) => {
+                  const state = mons.skills[sk.key];
+                  const locked = hud.phase === 'PREP';
+                  const onCd = locked || state.cd > 0;
+                  const isActive = state.act > 0;
+                  return (
+                    <button
+                      key={sk.key}
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={`${sk.label} skill`}
+                      onClick={(e) => {
+                        onDispatch({ type: 'useSkill', skill: sk.key });
+                        e.currentTarget.blur();
+                      }}
+                      className={`relative ${skillCircleSize} rounded-full border-2 flex flex-col items-center justify-center gap-0.5 text-white overflow-hidden cursor-pointer active:scale-92 transition-transform shadow-[0_5px_14px_rgba(0,0,0,0.68)] ${
+                        isActive
+                          ? 'bg-amber-700 border-amber-300'
+                          : 'bg-[#182235] border-white/25 hover:border-rose-400/70'
+                      }`}
+                    >
+                      {sk.icon}
+                      <span className="text-[6.5px] font-black tracking-wider leading-none">
+                        {sk.label}
+                      </span>
+                      {onCd && (
+                        <div className="absolute inset-0 bg-[#04070f]/82 flex items-center justify-center text-[10.5px] font-black font-mono-num text-rose-200 pointer-events-none">
+                          {locked ? 'LOCK' : state.cd}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+
+                {(() => {
+                  const locked = hud.phase === 'PREP';
+                  const isActive = mons.blackoutT > 0;
+                  const cdSecs = Math.ceil(mons.blackoutCd);
+                  const showCdOverlay = !isActive && (locked || cdSecs > 0);
+                  return (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      data-testid="monster-blackout-btn"
+                      aria-label="Blackout Shroud skill"
+                      onClick={(e) => {
+                        onDispatch({ type: 'monsterBlackout' });
+                        e.currentTarget.blur();
+                      }}
+                      className={`relative ${skillCircleSize} rounded-full border-2 flex flex-col items-center justify-center gap-0.5 text-white overflow-hidden cursor-pointer active:scale-92 transition-transform shadow-[0_5px_14px_rgba(0,0,0,0.68)] ${
+                        isActive
+                          ? 'bg-purple-800 border-purple-300 shadow-[0_0_16px_rgba(168,85,247,0.7)]'
+                          : 'bg-[#1c1330] border-purple-400/70 hover:border-purple-300'
+                      }`}
+                    >
+                      <span className="text-[10.5px] font-black leading-none text-purple-200" aria-hidden="true">
+                        {isActive ? `${Math.ceil(mons.blackoutT)}s` : '◐'}
+                      </span>
+                      <span className="text-[6px] font-black tracking-tight leading-none">
+                        BLACKOUT
+                      </span>
+                      {showCdOverlay && (
+                        <div className="absolute inset-0 bg-[#04070f]/84 flex items-center justify-center text-[10.5px] font-black font-mono-num text-purple-200 pointer-events-none">
+                          {locked ? 'LOCK' : `${cdSecs}s`}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })()}
+
+                {hasPhantom && (() => {
+                  const locked = hud.phase === 'PREP';
+                  const isActive = mons.phantomStepT > 0;
+                  const cdSecs = Math.ceil(mons.phantomStepCd);
+                  const showCdOverlay = !isActive && (locked || cdSecs > 0);
+                  return (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      data-testid="monster-phantom-btn"
+                      aria-label="Phantom Step skill"
+                      onClick={(e) => {
+                        onDispatch({ type: 'monsterPhantomStep' });
+                        e.currentTarget.blur();
+                      }}
+                      className={`relative ${skillCircleSize} rounded-full border-2 flex flex-col items-center justify-center gap-0.5 text-white overflow-hidden cursor-pointer active:scale-92 transition-transform shadow-[0_5px_14px_rgba(0,0,0,0.68)] ${
+                        isActive
+                          ? 'bg-cyan-800 border-cyan-300 shadow-[0_0_16px_rgba(34,211,238,0.75)]'
+                          : 'bg-[#08222e] border-cyan-400/75 hover:border-cyan-300'
+                      }`}
+                    >
+                      <span className="text-[10.5px] font-black leading-none text-cyan-200" aria-hidden="true">
+                        {isActive ? `${Math.ceil(mons.phantomStepT)}s` : '◈'}
+                      </span>
+                      <span className="text-[6px] font-black tracking-tight leading-none">
+                        PHANTOM
+                      </span>
+                      {showCdOverlay && (
+                        <div className="absolute inset-0 bg-[#04070f]/84 flex items-center justify-center text-[10.5px] font-black font-mono-num text-cyan-200 pointer-events-none">
+                          {locked ? 'LOCK' : `${cdSecs}s`}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })()}
+
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label="Claw Attack"
+                  onClick={(e) => {
+                    onDispatch({ type: 'attack' });
+                    e.currentTarget.blur();
+                  }}
+                  className={`relative ${clawCircleSize} rounded-full border-2 border-rose-400 bg-[#b91538] hover:bg-[#d61a43] text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-92 transition-transform shadow-[0_6px_18px_rgba(225,29,72,0.5)]`}
+                >
+                  <ClawIcon className="w-5 h-5" />
+                  <span className="text-[7px] font-black tracking-wider leading-none">CLAW</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

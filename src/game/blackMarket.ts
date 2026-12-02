@@ -4,6 +4,7 @@ import type {
   AudioPort,
   BlackMarketMutateOption,
   BlackMarketRivalTarget,
+  BlackMarketToolInfo,
   BloodBaitOrb,
   BloodBaitState,
   Building,
@@ -12,6 +13,7 @@ import type {
   DrawerViewModel,
   EventFeedTone,
   GameCommand,
+  MimicCrate,
   Monster,
   MutationToast,
   MutationTrait,
@@ -98,6 +100,9 @@ export interface BlackMarketHooks {
   survivors: readonly Survivor[];
   bloodBaitOrbs: BloodBaitOrb[];
   bloodBait: BloodBaitState;
+  sabotageUnlocked?: boolean;
+  mimicCrates?: MimicCrate[];
+  nextMimicCrateId?: () => number;
 }
 
 export interface MutationHitHooks {
@@ -137,6 +142,25 @@ export function createEmptyBloodBaitState(): BloodBaitState {
 
 export function getBloodBaitCost(uses: number): number {
   return Config.BLOOD_BAIT_BASE_COST + Math.max(0, uses) * Config.BLOOD_BAIT_COST_STEP;
+}
+
+export const POWER_CUT_BASE_COST = 75;
+export const POWER_CUT_COST_STEP = 25;
+export const POWER_CUT_CD = 20;
+export const POWER_CUT_DURATION = 6;
+export const MIMIC_CRATE_COST = 1;
+export const MIMIC_CRATE_CD = 35;
+
+const MIMIC_CORRIDOR_SPOTS: ReadonlyArray<Vec2> = [
+  { x: Config.CENTER_X, y: 460 },
+  { x: Config.CENTER_X, y: 820 },
+  { x: Config.CENTER_X, y: 260 },
+  { x: 200, y: 640 },
+  { x: 520, y: 640 },
+];
+
+export function getPowerCutCost(uses: number): number {
+  return POWER_CUT_BASE_COST + Math.max(0, uses) * POWER_CUT_COST_STEP;
 }
 
 export function getSiphonOutputMultiplier(building: Building | null | undefined): number {
@@ -255,6 +279,7 @@ export function getBlackMarketDrawerViewModel(
   survivors: readonly Survivor[],
   bloodBait: BloodBaitState,
   getBuildingName: (kind: BuildingKind, lv: number) => string,
+  opts?: { sabotageUnlocked?: boolean; mimicCrates?: readonly MimicCrate[] },
 ): DrawerViewModel {
   if (!room.blackMarketRepaired) {
     const repairCost = Config.BLACK_MARKET_REPAIR_COST;
@@ -280,9 +305,17 @@ export function getBlackMarketDrawerViewModel(
   }
 
   const rivals: BlackMarketRivalTarget[] = [];
-  for (const rm of rooms) {
+  for (let ri = 0; ri < rooms.length; ri++) {
+    const rm = rooms[ri];
     if (rm.id === room.id || rm.ownerId === null) continue;
-    const owner = survivors.find((s) => s.id === rm.ownerId && s.alive);
+    let owner: Survivor | null = null;
+    for (let si = 0; si < survivors.length; si++) {
+      const sv = survivors[si];
+      if (sv.id === rm.ownerId && sv.alive) {
+        owner = sv;
+        break;
+      }
+    }
     if (!owner) continue;
     rivals.push({
       roomId: rm.id,
@@ -290,6 +323,7 @@ export function getBlackMarketDrawerViewModel(
       doorLv: rm.doorLv + 1,
       doorBroken: rm.doorBroken,
       isBaited: bloodBait.roomId === rm.id && bloodBait.timer > 0,
+      powerCutT: rm.powerCutT > 0 ? Math.ceil(rm.powerCutT) : 0,
     });
   }
 
@@ -308,6 +342,54 @@ export function getBlackMarketDrawerViewModel(
 
   const sellCash = Config.EMERALD_SELL_CASH;
   const baitCost = getBloodBaitCost(survivor.bloodBaitUses);
+  const baitCd = Math.max(0, Math.ceil(survivor.bloodBaitCd));
+  const sabotageUnlocked = Boolean(opts?.sabotageUnlocked);
+  const powerCutCost = getPowerCutCost(survivor.powerCutUses);
+  const powerCutCd = Math.max(0, Math.ceil(survivor.powerCutCd));
+  const mimicCrateCd = Math.max(0, Math.ceil(survivor.mimicCrateCd));
+  let mimicCrateActive = false;
+  if (opts?.mimicCrates) {
+    for (let i = 0; i < opts.mimicCrates.length; i++) {
+      if (opts.mimicCrates[i].ownerId === survivor.id) {
+        mimicCrateActive = true;
+        break;
+      }
+    }
+  }
+  let anyPowerCutActive = false;
+  for (let i = 0; i < rivals.length; i++) {
+    if ((rivals[i].powerCutT ?? 0) > 0) {
+      anyPowerCutActive = true;
+      break;
+    }
+  }
+
+  const tools: BlackMarketToolInfo[] = [
+    {
+      id: 'blood_bait',
+      name: 'Blood Bait Orb',
+      unlocked: true,
+      costLabel: `$${baitCost}`,
+      cd: baitCd,
+      active: bloodBait.timer > 0,
+    },
+    {
+      id: 'power_cut',
+      name: 'Power Cut',
+      unlocked: sabotageUnlocked,
+      costLabel: `$${powerCutCost}`,
+      cd: powerCutCd,
+      active: anyPowerCutActive,
+    },
+    {
+      id: 'mimic_crate',
+      name: 'Mimic Crate',
+      unlocked: sabotageUnlocked,
+      costLabel: `${MIMIC_CRATE_COST} 💎`,
+      cd: mimicCrateCd,
+      active: mimicCrateActive,
+    },
+  ];
 
   return {
     title: 'Black Market Terminal',
@@ -330,9 +412,17 @@ export function getBlackMarketDrawerViewModel(
       cash: Math.floor(survivor.cash),
       sellCash,
       baitCost,
-      baitCd: Math.max(0, Math.ceil(survivor.bloodBaitCd)),
+      baitCd,
       baitActiveRoomId: bloodBait.timer > 0 ? bloodBait.roomId : null,
       baitActiveTimer: Math.max(0, Math.ceil(bloodBait.timer)),
+      sabotageUnlocked,
+      powerCutCost,
+      powerCutCd,
+      powerCutDur: POWER_CUT_DURATION,
+      mimicCrateCost: MIMIC_CRATE_COST,
+      mimicCrateCd,
+      mimicCrateActive,
+      tools,
       rivals,
       structures,
     },
@@ -394,8 +484,135 @@ export function launchBloodBaitOrb(
   return true;
 }
 
+export function executePowerCut(
+  survivor: Survivor,
+  room: Room | null,
+  targetRoomId: number,
+  hooks: Pick<
+    BlackMarketHooks,
+    | 'audio'
+    | 'spawnParticles'
+    | 'spawnFloat'
+    | 'addShockwave'
+    | 'onEventFeed'
+    | 'rooms'
+    | 'survivors'
+    | 'sabotageUnlocked'
+  >,
+): boolean {
+  if (!hooks.sabotageUnlocked || !room || !room.blackMarketRepaired) return false;
+  if (survivor.powerCutCd > 0) return false;
+  const targetRoom = hooks.rooms[targetRoomId];
+  if (!targetRoom || targetRoom.id === room.id || targetRoom.ownerId === null) return false;
+
+  let owner: Survivor | null = null;
+  for (let i = 0; i < hooks.survivors.length; i++) {
+    const sv = hooks.survivors[i];
+    if (sv.id === targetRoom.ownerId && sv.alive) {
+      owner = sv;
+      break;
+    }
+  }
+  if (!owner) return false;
+
+  const cost = getPowerCutCost(survivor.powerCutUses);
+  if (survivor.cash < cost) return false;
+
+  survivor.cash -= cost;
+  survivor.powerCutUses += 1;
+  survivor.powerCutCd = POWER_CUT_CD;
+  targetRoom.powerCutT = POWER_CUT_DURATION;
+
+  const cx = targetRoom.x + targetRoom.w * 0.5;
+  const cy = targetRoom.y + targetRoom.h * 0.5;
+  if (survivor.isPlayer || owner.isPlayer) {
+    hooks.audio.play('click');
+  }
+  hooks.spawnParticles(cx, cy, '#38bdf8', 14, 110);
+  hooks.addShockwave({
+    x: cx,
+    y: cy,
+    r: 12,
+    maxR: 96,
+    col: '#38bdf8',
+    a: 0.9,
+  });
+  hooks.spawnFloat(cx, cy - 20, `POWER CUT ${POWER_CUT_DURATION}s!`, '#38bdf8');
+  hooks.onEventFeed?.(
+    `${survivor.name} triggered POWER CUT on ${owner.name}'s room (${POWER_CUT_DURATION}s)!`,
+    'warn',
+  );
+  return true;
+}
+
+export function deployMimicCrate(
+  survivor: Survivor,
+  room: Room | null,
+  x: number | undefined,
+  y: number | undefined,
+  hooks: Pick<
+    BlackMarketHooks,
+    | 'audio'
+    | 'spawnParticles'
+    | 'spawnFloat'
+    | 'onEventFeed'
+    | 'sabotageUnlocked'
+    | 'mimicCrates'
+    | 'nextMimicCrateId'
+  >,
+): boolean {
+  if (!hooks.sabotageUnlocked || !room || !room.blackMarketRepaired) return false;
+  if (!hooks.mimicCrates || !hooks.nextMimicCrateId) return false;
+  if (survivor.mimicCrateCd > 0 || survivor.emeralds < MIMIC_CRATE_COST) return false;
+
+  for (let i = 0; i < hooks.mimicCrates.length; i++) {
+    if (hooks.mimicCrates[i].ownerId === survivor.id) {
+      return false;
+    }
+  }
+
+  let px = x;
+  let py = y;
+  if (px === undefined || py === undefined) {
+    let chosen = MIMIC_CORRIDOR_SPOTS[0];
+    for (let si = 0; si < MIMIC_CORRIDOR_SPOTS.length; si++) {
+      const spot = MIMIC_CORRIDOR_SPOTS[si];
+      let occupied = false;
+      for (let ci = 0; ci < hooks.mimicCrates.length; ci++) {
+        if (Math.hypot(hooks.mimicCrates[ci].x - spot.x, hooks.mimicCrates[ci].y - spot.y) < 40) {
+          occupied = true;
+          break;
+        }
+      }
+      if (!occupied) {
+        chosen = spot;
+        break;
+      }
+    }
+    px = chosen.x;
+    py = chosen.y;
+  }
+
+  survivor.emeralds -= MIMIC_CRATE_COST;
+  survivor.mimicCrateCd = MIMIC_CRATE_CD;
+  hooks.mimicCrates.push({
+    id: hooks.nextMimicCrateId(),
+    ownerId: survivor.id,
+    x: px,
+    y: py,
+  });
+
+  if (survivor.isPlayer) {
+    hooks.audio.play('build');
+  }
+  hooks.spawnParticles(px, py, '#f59e0b', 10, 85);
+  hooks.spawnFloat(px, py - 22, 'MIMIC CRATE SET!', '#fbbf24');
+  hooks.onEventFeed?.(`${survivor.name} planted a Mimic Crate in the corridor!`, 'warn');
+  return true;
+}
+
 /**
- * Executes Black Market commands (repair, sell emerald, throw Blood Bait Orb).
+ * Executes Black Market commands (repair, sell emerald, throw Blood Bait Orb, sabotage tools).
  * Returns true if the command was handled.
  */
 export function executeBlackMarketCommand(
@@ -441,6 +658,16 @@ export function executeBlackMarketCommand(
 
   if (cmd.type === 'throwBloodBait') {
     launchBloodBaitOrb(survivor, room, cmd.targetRoomId, hooks);
+    return true;
+  }
+
+  if (cmd.type === 'sabotagePowerCut') {
+    executePowerCut(survivor, room, cmd.targetRoomId, hooks);
+    return true;
+  }
+
+  if (cmd.type === 'sabotageMimicCrate') {
+    deployMimicCrate(survivor, room, cmd.x, cmd.y, hooks);
     return true;
   }
 

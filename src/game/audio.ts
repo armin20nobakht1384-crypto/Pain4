@@ -22,6 +22,16 @@ export function computeHeartbeatBpm(proximity01: number): number {
  * - Dynamic proximity-scaled muffled "lub-dub" heartbeat (60–135 BPM) during NIGHT
  * - Cinematic horror SFX (zero arcade/chiptune beeps)
  */
+let activeAudioSynth: AudioSynth | null = null;
+
+export function playTelegraphCue(muted = false): void {
+  if (!muted) activeAudioSynth?.playTelegraphCue();
+}
+
+export function playSirenCue(muted = false): void {
+  if (!muted) activeAudioSynth?.playSirenCue();
+}
+
 export class AudioSynth implements AudioPort {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -45,6 +55,7 @@ export class AudioSynth implements AudioPort {
 
   unlock(): void {
     if (typeof window === 'undefined') return;
+    activeAudioSynth = this;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -161,6 +172,67 @@ export class AudioSynth implements AudioPort {
       }
     } catch {
       // Ignore transient Web Audio scheduling errors on restricted mobile contexts
+    }
+  }
+
+  playTelegraphCue(): void {
+    if (this.muted || this.paused || !this.ctx || this.ctx.state !== 'running' || !this.masterGain) {
+      return;
+    }
+    const t = this.ctx.currentTime;
+    try {
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(220, t);
+      osc.frequency.exponentialRampToValueAtTime(110, t + 0.32);
+      lp.type = 'bandpass';
+      lp.frequency.setValueAtTime(420, t);
+      lp.Q.setValueAtTime(3.0, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.36);
+      this.playFilteredNoise(t, 0.24, 0.08, 'bandpass', 1200, 2.4);
+    } catch {
+      // Ignore transient Web Audio scheduling errors
+    }
+  }
+
+  playSirenCue(): void {
+    if (this.muted || this.paused || !this.ctx || this.ctx.state !== 'running' || !this.masterGain) {
+      return;
+    }
+    const t = this.ctx.currentTime;
+    try {
+      for (let i = 0; i < 2; i++) {
+        const st = t + i * 0.22;
+        const osc = this.ctx.createOscillator();
+        const bp = this.ctx.createBiquadFilter();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(520, st);
+        osc.frequency.linearRampToValueAtTime(740, st + 0.09);
+        osc.frequency.linearRampToValueAtTime(480, st + 0.18);
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(640, st);
+        bp.Q.setValueAtTime(2.5, st);
+        g.gain.setValueAtTime(0.001, st);
+        g.gain.linearRampToValueAtTime(0.14, st + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, st + 0.19);
+        osc.connect(bp);
+        bp.connect(g);
+        g.connect(this.masterGain);
+        osc.start(st);
+        osc.stop(st + 0.21);
+      }
+    } catch {
+      // Ignore transient Web Audio scheduling errors
     }
   }
 

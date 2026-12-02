@@ -126,6 +126,7 @@ export interface Room {
   repairSparkT: number;
   blackMarketRepaired: boolean;
   blackMarketPos: Vec2;
+  powerCutT: number;
   slots: RoomSlot[];
 }
 
@@ -173,6 +174,13 @@ export interface Survivor {
   carriedLoot: number;
   enteredWoodsThisPhase: boolean;
   closeCallClaimed: boolean;
+  powerCutUses: number;
+  powerCutCd: number;
+  mimicCrateCd: number;
+  stunT: number;
+  sirenT: number;
+  trapStalkerTrailT: number;
+  trapStalkerTickT: number;
 }
 
 export interface WoodsTree {
@@ -276,6 +284,71 @@ export interface Monster {
   lastCheckX: number;
   lastCheckY: number;
   stuckTimer: number;
+  evolutionStage: number;
+  scale: number;
+  blackoutT: number;
+  blackoutCd: number;
+  evolutions: MonsterEvoId[];
+  siegeHitCount: number;
+  phantomStepT: number;
+  phantomStepCd: number;
+}
+
+export type MonsterEvoId = 'emp_roar' | 'trap_stalker' | 'siege_breaker' | 'phantom_step';
+
+export interface MonsterEvoOfferState {
+  tier: 1 | 2 | null;
+  options: MonsterEvoId[];
+  timer: number;
+  resolved: boolean;
+}
+
+export interface MimicCrate {
+  id: number;
+  ownerId: string;
+  x: number;
+  y: number;
+}
+
+export interface CrimsonFootprint {
+  id: number;
+  x: number;
+  y: number;
+  survivorId: string;
+  timer: number;
+}
+
+export type NightEventId = 'door_rust' | 'greed_fog' | 'blood_moon';
+
+export interface NightEventState {
+  id: NightEventId;
+  timer: number;
+}
+
+export interface GreedFogPack {
+  id: number;
+  x: number;
+  y: number;
+  cash: number;
+  emeralds: number;
+}
+
+export type SupplyDropRewardType = 'emerald' | 'cash' | 'upgrade';
+
+export interface SupplyDropState {
+  active: boolean;
+  x: number;
+  y: number;
+  timer: number;
+  rewardType: SupplyDropRewardType;
+}
+
+export interface RuinLootPile {
+  id: number;
+  x: number;
+  y: number;
+  cash: number;
+  emeralds: number;
 }
 
 export interface Projectile {
@@ -392,13 +465,19 @@ export type GameCommand =
   | { type: 'repairBlackMarket' }
   | { type: 'blackMarketTrade'; action: BlackMarketAction }
   | { type: 'throwBloodBait'; targetRoomId: number }
+  | { type: 'sabotagePowerCut'; targetRoomId: number }
+  | { type: 'sabotageMimicCrate'; x?: number; y?: number }
   | { type: 'mutateStructure'; slotIdx: number }
   | { type: 'toggleHunt' }
   | { type: 'emergencyRepair' }
   | { type: 'fireShotgun' }
   | { type: 'attack' }
   | { type: 'hiss' }
-  | { type: 'useSkill'; skill: MonsterSkillKey };
+  | { type: 'useSkill'; skill: MonsterSkillKey }
+  | { type: 'monsterBlackout' }
+  | { type: 'monsterPhantomStep' }
+  | { type: 'selectMonsterEvo'; evoId: MonsterEvoId }
+  | { type: 'selectContract'; contractId: string | null };
 
 export type CommandDispatcher = (actorId: string, cmd: GameCommand) => void;
 
@@ -411,6 +490,8 @@ export interface WorldView {
   readonly phase: GamePhase;
   readonly phaseTimer: number;
   readonly matchTimer: number;
+  readonly dayCount: number;
+  readonly nightCount: number;
   readonly rooms: readonly Room[];
   readonly survivors: readonly Survivor[];
   readonly monster: Monster | null;
@@ -418,6 +499,13 @@ export interface WorldView {
   readonly lootCrates: readonly LootCrate[];
   readonly woodsEmeralds: readonly WoodsEmerald[];
   readonly zombies: readonly WoodlandZombie[];
+  readonly supplyDrop: SupplyDropState | null;
+  readonly ruinLoot: readonly RuinLootPile[];
+  readonly mimicCrates: readonly MimicCrate[];
+  readonly crimsonFootprints: readonly CrimsonFootprint[];
+  readonly greedPacks: readonly GreedFogPack[];
+  readonly nightEvent: NightEventState | null;
+  readonly nightEventTelegraph: NightEventState | null;
 }
 
 export interface IActorController {
@@ -449,6 +537,7 @@ export interface BlackMarketRivalTarget {
   doorLv: number;
   doorBroken: boolean;
   isBaited: boolean;
+  powerCutT?: number;
 }
 
 export interface BlackMarketMutateOption {
@@ -459,6 +548,15 @@ export interface BlackMarketMutateOption {
   mutation: MutationTrait | null;
 }
 
+export interface BlackMarketToolInfo {
+  id: 'blood_bait' | 'power_cut' | 'mimic_crate';
+  name: string;
+  unlocked: boolean;
+  costLabel: string;
+  cd: number;
+  active: boolean;
+}
+
 export interface BlackMarketDrawerData {
   emeralds: number;
   cash: number;
@@ -467,6 +565,14 @@ export interface BlackMarketDrawerData {
   baitCd: number;
   baitActiveRoomId: number | null;
   baitActiveTimer: number;
+  sabotageUnlocked: boolean;
+  powerCutCost: number;
+  powerCutCd: number;
+  powerCutDur: number;
+  mimicCrateCost: number;
+  mimicCrateCd: number;
+  mimicCrateActive: boolean;
+  tools: BlackMarketToolInfo[];
   rivals: BlackMarketRivalTarget[];
   structures: BlackMarketMutateOption[];
 }
@@ -512,6 +618,13 @@ export interface MonsterHudData {
   xp: number;
   nextXp: number;
   isMaxLv: boolean;
+  evolutionStage: number;
+  evolutions: MonsterEvoId[];
+  blackoutT: number;
+  blackoutCd: number;
+  phantomStepT: number;
+  phantomStepCd: number;
+  siegeHitCount: number;
   skills: {
     roar: { cd: number; act: number };
     frenzy: { cd: number; act: number };
@@ -519,11 +632,36 @@ export interface MonsterHudData {
   };
 }
 
+export interface SabotageHudData {
+  unlocked: boolean;
+  powerCutCost: number;
+  powerCutCd: number;
+  mimicCrateCd: number;
+  mimicCrateActive: boolean;
+  activePowerCuts: Array<{ roomId: number; timer: number }>;
+}
+
+export interface SirenBeaconHud {
+  survivorId: string;
+  x: number;
+  y: number;
+  timer: number;
+}
+
+export interface ContractOfferState {
+  options: string[];
+  timer: number;
+  activeId: string | null;
+  resolved: boolean;
+}
+
 export interface HudSnapshot {
   mode: GameMode;
   phase: GamePhase;
   phaseTimer: number;
   matchTimer: number;
+  dayCount: number;
+  nightCount: number;
   playerRole: Role;
   monsterLv: number;
   monsterHp: number;
@@ -534,6 +672,24 @@ export interface HudSnapshot {
   monster: MonsterHudData | null;
   drawer: DrawerViewModel | null;
   mutationToast: { text: string; trait: MutationTrait } | null;
+  contractOffer?: ContractOfferState;
+  supplyDrop: SupplyDropState | null;
+  ruinLoot: RuinLootPile[];
+  blackoutT: number;
+  blackoutCd: number;
+  sabotageUnlocked: boolean;
+  sabotage: SabotageHudData | null;
+  survivorStunT: number;
+  survivorSirenT: number;
+  mimicCrates: MimicCrate[];
+  activeSirens: SirenBeaconHud[];
+  crimsonFootprints: CrimsonFootprint[];
+  monsterEvoOffer: MonsterEvoOfferState;
+  monsterEvolutions: MonsterEvoId[];
+  defenderScreenShake: boolean;
+  nightEventTelegraph: NightEventState | null;
+  nightEvent: NightEventState | null;
+  greedPacks: GreedFogPack[];
 }
 
 export interface CameraState {
