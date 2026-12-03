@@ -1,6 +1,28 @@
+import {
+  DEFAULT_MONSTER_RACE_ID,
+  getRaceAbilityBySlot,
+  isValidMonsterRaceId,
+  type MonsterRaceId,
+} from './monsterRaces';
+
 export const MONSTER_MAX_LEVEL = 10;
 
 export const MONSTER_PROGRESSION_STORAGE_KEY = 'yna_monster_progression_v1';
+
+/**
+ * Returns true if the given race ability slot (0..2) is unlocked at `monsterLevel`.
+ * Ability 1 (index 0) unlocks at Lv 1; Abilities 2 & 3 use each ability's configurable `unlockLevel` (default Lv 3 & Lv 6).
+ */
+export function isRaceAbilityUnlocked(
+  raceId: MonsterRaceId,
+  abilityIndex: number,
+  monsterLevel: number,
+): boolean {
+  const ability = getRaceAbilityBySlot(raceId, abilityIndex);
+  if (!ability) return false;
+  const lv = Math.max(1, Math.min(MONSTER_MAX_LEVEL, Math.floor(monsterLevel)));
+  return lv >= ability.unlockLevel;
+}
 
 /**
  * Cumulative Nightmare XP required to reach Monster Menu Levels 1..10.
@@ -265,6 +287,7 @@ export interface MonsterProgressionState {
   monsterWins: number;
   unlockedSkinIds: MonsterSkinId[];
   equippedSkinId: MonsterSkinId;
+  selectedRaceId: MonsterRaceId;
   updatedAt: number;
 }
 
@@ -276,6 +299,7 @@ export function createDefaultMonsterProgressionState(): MonsterProgressionState 
     monsterWins: 0,
     unlockedSkinIds: ['crimson_stalker'],
     equippedSkinId: 'crimson_stalker',
+    selectedRaceId: DEFAULT_MONSTER_RACE_ID,
     updatedAt: Date.now(),
   };
 }
@@ -299,6 +323,9 @@ function sanitizeMonsterProgressionState(raw: unknown): MonsterProgressionState 
     typeof obj.equippedSkinId === 'string' && unlockedSet.has(obj.equippedSkinId as MonsterSkinId)
       ? (obj.equippedSkinId as MonsterSkinId)
       : 'crimson_stalker';
+  const selectedRaceId: MonsterRaceId = isValidMonsterRaceId(obj.selectedRaceId)
+    ? obj.selectedRaceId
+    : DEFAULT_MONSTER_RACE_ID;
 
   return {
     version: 1,
@@ -307,6 +334,7 @@ function sanitizeMonsterProgressionState(raw: unknown): MonsterProgressionState 
     monsterWins: Math.max(0, Math.floor(Number(obj.monsterWins) || 0)),
     unlockedSkinIds,
     equippedSkinId,
+    selectedRaceId,
     updatedAt: typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : Date.now(),
   };
 }
@@ -424,6 +452,18 @@ class MonsterProgressionStore {
     const next = this.saveState({
       ...current,
       equippedSkinId: skinId,
+    });
+    return { ok: true, state: next };
+  }
+
+  selectRace(raceId: MonsterRaceId): { ok: boolean; state: MonsterProgressionState } {
+    const current = this.getState();
+    if (!isValidMonsterRaceId(raceId)) {
+      return { ok: false, state: current };
+    }
+    const next = this.saveState({
+      ...current,
+      selectedRaceId: raceId,
     });
     return { ok: true, state: next };
   }

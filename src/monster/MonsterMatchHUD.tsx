@@ -17,6 +17,10 @@ import {
   type MonsterSkillId,
   type MonsterSkillTier,
 } from './monsterSkills';
+import type {
+  MonsterRaceAbilityDefinition,
+  MonsterRaceAbilityId,
+} from './monsterRaces';
 
 // ============================================================================
 // Tier Visual Tokens (High-Contrast Dark Obsidian & Infernal Crimson Theme)
@@ -140,6 +144,125 @@ function HealCrossGlyph({ className = 'w-4 h-4' }: { className?: string }) {
       <path d="M12 7.5v9M7.5 12h9" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
     </svg>
   );
+}
+
+function PadlockGlyph({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 20 20" className={className} fill="none" aria-hidden="true">
+      <rect
+        x="4"
+        y="9"
+        width="12"
+        height="8.5"
+        rx="2"
+        fill="currentColor"
+        fillOpacity="0.2"
+        stroke="currentColor"
+        strokeWidth="1.7"
+      />
+      <path d="M6.8 9V6.5a3.2 3.2 0 0 1 6.4 0V9" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function TeleportBlinkGlyph({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polygon points="12,2.5 20.5,12 12,21.5 3.5,12" fill="currentColor" fillOpacity="0.18" />
+      <circle cx="12" cy="12" r="2.6" fill="currentColor" />
+      <path d="M12 6.5v2M12 15.5v2M6.5 12h2M15.5 12h2" />
+    </svg>
+  );
+}
+
+function MonsterRaceAbilityIcon({
+  ability,
+  className = 'w-4 h-4',
+}: {
+  ability: MonsterRaceAbilityDefinition;
+  className?: string;
+}) {
+  if (ability.iconPath) {
+    return (
+      <img
+        src={ability.iconPath}
+        alt=""
+        aria-hidden="true"
+        className={`${className} object-contain pointer-events-none`}
+      />
+    );
+  }
+
+  switch (ability.id as MonsterRaceAbilityId) {
+    case 'invisible_web':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" strokeDasharray="3 2" />
+          <circle cx="12" cy="12" r="4.2" />
+          <path d="M12 3.5v17M3.5 12h17M6 6l12 12M18 6L6 18" strokeOpacity="0.7" />
+        </svg>
+      );
+    case 'parasite_cocoon':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <ellipse cx="12" cy="12" rx="6" ry="8.5" fill="currentColor" fillOpacity="0.2" />
+          <path d="M7.5 9.5l9 2M7 13.5l10 1.5M8.5 17l7-1" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mimic_crate':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true">
+          <rect x="4.5" y="4.5" width="15" height="15" rx="1.5" fill="currentColor" fillOpacity="0.16" />
+          <path d="M4.5 12h15M12 4.5v15" strokeOpacity="0.75" />
+          <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+        </svg>
+      );
+    case 'hunter_leap':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 17l5-5-5-5" />
+          <path d="M11.5 18l7.5-6-7.5-6" />
+        </svg>
+      );
+    case 'eclipse_howl':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="7.5" fill="currentColor" fillOpacity="0.22" />
+          <path d="M15.5 6.5a6 6 0 1 0 0 11 5 5 0 1 1 0-11z" fill="currentColor" />
+        </svg>
+      );
+    case 'feral_fury':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+          <path d="M5 19L12.5 4.5" />
+          <path d="M10 20L17.5 6" />
+          <path d="M15.5 19.5L20 11" />
+        </svg>
+      );
+    case 'false_skin':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true">
+          <polygon points="12,3 20,12 12,21 4,12" fill="currentColor" fillOpacity="0.18" />
+          <line x1="12" y1="3" x2="12" y2="21" strokeDasharray="2 2" />
+          <circle cx="8.8" cy="11.5" r="1.2" fill="currentColor" />
+          <circle cx="15.2" cy="11.5" r="1.2" fill="currentColor" />
+        </svg>
+      );
+    case 'emerald_bait':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true">
+          <polygon points="12,3 18.5,12 12,21 5.5,12" fill="currentColor" fillOpacity="0.24" />
+          <path d="M5.5 12h13" strokeOpacity="0.7" />
+        </svg>
+      );
+    case 'decoy_shadow':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+          <circle cx="9.5" cy="12" r="5.5" strokeDasharray="2.5 2" />
+          <circle cx="15" cy="12" r="5.5" fill="currentColor" fillOpacity="0.22" />
+        </svg>
+      );
+  }
 }
 
 export function MonsterSkillIcon({
@@ -382,6 +505,156 @@ function ActiveSkillTouchButton({
 }
 
 // ============================================================================
+// Race Ability Touch Button (Mana Cost, Radial/Numeric CD, Low-Mana & Lock)
+// ============================================================================
+
+interface RaceAbilityTouchButtonProps {
+  ability: MonsterRaceAbilityDefinition;
+  currentMana: number;
+  cooldownSec: number;
+  activeRemainingSec: number;
+  levelUnlocked: boolean;
+  isPrep: boolean;
+  onActivate: (slotIndex: 0 | 1 | 2) => void;
+}
+
+function RaceAbilityTouchButton({
+  ability,
+  currentMana,
+  cooldownSec,
+  activeRemainingSec,
+  levelUnlocked,
+  isPrep,
+  onActivate,
+}: RaceAbilityTouchButtonProps) {
+  const isActive = activeRemainingSec > 0;
+  const onCooldown = cooldownSec > 0;
+  const lowMana = levelUnlocked && !onCooldown && !isActive && currentMana + 1e-6 < ability.manaCost;
+  const disabled = !levelUnlocked || isPrep || onCooldown || lowMana;
+
+  const radius = 20;
+  const circumference = 2 * Math.PI * radius;
+  const maxCd = Math.max(0.01, ability.cooldownSec);
+  const cdProgress = onCooldown ? Math.max(0, Math.min(1, cooldownSec / maxCd)) : 0;
+  const durParam = Number(ability.params.durationSec) || Number(ability.params.burstDurationSec) || 0;
+  const activeProgress =
+    isActive && durParam > 0 ? Math.max(0, Math.min(1, activeRemainingSec / durParam)) : 0;
+  const ringFraction = isActive ? activeProgress : cdProgress;
+  const dashOffset = circumference * (1 - ringFraction);
+
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      data-testid={`monster-race-btn-${ability.id}`}
+      aria-label={`${ability.name} (${ability.manaCost} Mana${!levelUnlocked ? `, unlocks Lv ${ability.unlockLevel}` : onCooldown ? `, ${Math.ceil(cooldownSec)}s cooldown` : ''})`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!disabled) {
+          onActivate(ability.slotIndex);
+        }
+        e.currentTarget.blur();
+      }}
+      style={{
+        borderColor: isActive
+          ? '#ffffff'
+          : !levelUnlocked || isPrep
+            ? 'rgba(255,255,255,0.16)'
+            : lowMana
+              ? 'rgba(148,163,184,0.35)'
+              : onCooldown
+                ? 'rgba(255,255,255,0.22)'
+                : ability.accentColor,
+      }}
+      className={`relative w-[46px] h-[46px] rounded-full border-2 flex flex-col items-center justify-center select-none overflow-hidden transition-all duration-100 shadow-[0_6px_16px_rgba(0,0,0,0.75)] ${
+        isActive
+          ? 'bg-[#2a0c21] text-white shadow-[0_0_18px_rgba(217,70,239,0.55)] cursor-pointer active:scale-95'
+          : !levelUnlocked
+            ? 'bg-[#0c0910] text-slate-500 cursor-not-allowed opacity-75'
+            : lowMana
+              ? 'bg-[#120b16] text-slate-400 cursor-not-allowed opacity-45'
+              : disabled
+                ? 'bg-[#130c18] text-slate-300 cursor-not-allowed'
+                : 'bg-[#1b0b18] text-white cursor-pointer active:scale-92'
+      }`}
+    >
+      {/* Radial Cooldown / Active Duration Ring */}
+      {(onCooldown || isActive) && levelUnlocked && (
+        <svg
+          viewBox="0 0 46 46"
+          className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+          aria-hidden="true"
+        >
+          <circle
+            cx="23"
+            cy="23"
+            r={radius}
+            fill="none"
+            stroke="rgba(255,255,255,0.12)"
+            strokeWidth="2.8"
+          />
+          <circle
+            cx="23"
+            cy="23"
+            r={radius}
+            fill="none"
+            stroke={isActive ? '#ffffff' : ability.accentColor}
+            strokeWidth="2.8"
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+          />
+        </svg>
+      )}
+
+      <span style={{ color: levelUnlocked && !lowMana ? ability.accentColor : undefined }}>
+        <MonsterRaceAbilityIcon ability={ability} className="w-3.5 h-3.5 shrink-0" />
+      </span>
+      <span className="text-[6.5px] font-black tracking-[0.06em] leading-none mt-0.5 text-slate-100">
+        {ability.shortLabel}
+      </span>
+      <span
+        className={`text-[7px] font-black font-mono-num tabular-nums leading-none mt-0.5 ${
+          lowMana ? 'text-rose-400' : 'text-fuchsia-300'
+        }`}
+      >
+        {ability.manaCost}M
+      </span>
+
+      {/* Locked by Monster Menu Level */}
+      {!levelUnlocked && (
+        <div
+          data-testid={`monster-race-lock-${ability.id}`}
+          className="absolute inset-0 bg-[#07060d]/84 flex flex-col items-center justify-center gap-0.5 pointer-events-none text-amber-300/90"
+        >
+          <PadlockGlyph className="w-3.5 h-3.5" />
+          <span className="text-[7px] font-black font-mono-num leading-none">
+            LV.{ability.unlockLevel}
+          </span>
+        </div>
+      )}
+
+      {/* Prep Lock or Cooldown Countdown Scrim */}
+      {levelUnlocked && (isPrep || onCooldown) && !isActive && (
+        <div className="absolute inset-0 bg-[#05070e]/78 flex items-center justify-center pointer-events-none">
+          <span className="text-[11px] font-black font-mono-num tabular-nums text-white">
+            {isPrep ? 'PREP' : `${formatCooldownSeconds(cooldownSec)}s`}
+          </span>
+        </div>
+      )}
+
+      {/* Active Buff Countdown */}
+      {isActive && (
+        <span className="absolute top-0.5 right-1/2 translate-x-1/2 text-[7.5px] font-black font-mono-num tabular-nums text-white drop-shadow">
+          {formatCooldownSeconds(activeRemainingSec)}s
+        </span>
+      )}
+    </button>
+  );
+}
+
+// ============================================================================
 // Main Monster In-Match HUD (Mobile-First 9:16)
 // ============================================================================
 
@@ -406,18 +679,29 @@ export function MonsterMatchHUD({
   const feedbackTimerRef = useRef<number | null>(null);
 
   const skillEngine = engine.monsterSkillEngine;
+  const raceEngine = engine.monsterRaceEngine;
+  const raceDef = raceEngine.getRaceDefinition();
   const monster = engine.monster;
   const isPrep = hud.phase === 'PREP';
   const isPlaying = hud.mode === 'PLAYING';
 
-  // Smooth 10Hz cooldown tick ONLY while at least one cooldown or active buff timer is running
+  // Smooth 10Hz refresh while Mana is regenerating or any skill/race timer is running
   const hasRunningTimers =
+    raceEngine.mana < raceEngine.maxMana ||
+    raceEngine.getAbilityCooldown(0) > 0 ||
+    raceEngine.getAbilityCooldown(1) > 0 ||
+    raceEngine.getAbilityCooldown(2) > 0 ||
+    raceEngine.hunterLeapTimer > 0 ||
+    raceEngine.eclipseHowlTimer > 0 ||
+    raceEngine.feralFuryTimer > 0 ||
+    raceEngine.falseSkinTimer > 0 ||
+    raceEngine.emeraldTeleportWindowTimer > 0 ||
+    raceEngine.invisibilityTimer > 0 ||
+    raceEngine.decoyShadow.active ||
     skillEngine.bloodCrystalHealCd > 0 ||
     skillEngine.shadowDashTimer > 0 ||
     skillEngine.bloodFrenzyTimer > 0 ||
     skillEngine.mapBlackoutTimer > 0 ||
-    skillEngine.getSkillCooldown('shadow_dash') > 0 ||
-    skillEngine.getSkillCooldown('blood_frenzy') > 0 ||
     skillEngine.getSkillCooldown('king_of_night') > 0 ||
     skillEngine.getSkillCooldown('hellfire_emp') > 0 ||
     skillEngine.getSkillCooldown('summon_demons') > 0;
@@ -502,6 +786,20 @@ export function MonsterMatchHUD({
   // Action handlers
   const handleActivateSkill = (skillId: MonsterSkillId) => {
     const res = engine.activateMonsterSkill(skillId);
+    if (res.ok) {
+      triggerImmediateRefresh();
+    }
+  };
+
+  const handleActivateRaceAbility = (slotIndex: 0 | 1 | 2) => {
+    const res = engine.activateMonsterRaceAbility(slotIndex);
+    if (res.ok) {
+      triggerImmediateRefresh();
+    }
+  };
+
+  const handleTeleportToVictim = () => {
+    const res = engine.triggerEmeraldBaitTeleport();
     if (res.ok) {
       triggerImmediateRefresh();
     }
@@ -598,17 +896,30 @@ export function MonsterMatchHUD({
     ),
   );
 
-  // Split bottom-right skills cleanly: top row for slotted actives, bottom row for Base 2 + CLAW
-  const baseActives = activeSkillDefs.filter((s) => s.tier === 'base');
+  // Slotted draft/crystal active skills sit above the Mana bar; the 3 Race Abilities replace the old 2 base buttons
   const slottedActives = activeSkillDefs.filter((s) => s.tier !== 'base');
-  const compactSkillBtns = activeSkillDefs.length >= 4;
+  const compactSkillBtns = slottedActives.length >= 2;
 
   const getActiveTimerForSkill = (id: string): number => {
-    if (id === 'shadow_dash') return skillEngine.shadowDashTimer;
-    if (id === 'blood_frenzy') return skillEngine.bloodFrenzyTimer;
     if (id === 'king_of_night') return skillEngine.mapBlackoutTimer;
     return 0;
   };
+
+  const getActiveTimerForRaceAbility = (id: MonsterRaceAbilityId): number => {
+    if (id === 'hunter_leap') return raceEngine.hunterLeapTimer;
+    if (id === 'eclipse_howl') return raceEngine.eclipseHowlTimer;
+    if (id === 'feral_fury') return raceEngine.feralFuryTimer;
+    if (id === 'false_skin') return raceEngine.falseSkinTimer;
+    if (id === 'decoy_shadow') return Math.max(raceEngine.invisibilityTimer, raceEngine.decoyShadow.remainingSec);
+    return 0;
+  };
+
+  const currentMana = Math.max(0, Math.min(raceEngine.maxMana, raceEngine.mana));
+  const manaPct = Math.round((currentMana / Math.max(1, raceEngine.maxMana)) * 100);
+  const canTeleportVictim =
+    isPlaying &&
+    raceEngine.emeraldTeleportWindowTimer > 0 &&
+    raceEngine.emeraldTeleportTargetId !== null;
 
   // Monster match XP bar metrics
   const monsSnap = hud.monster;
@@ -1076,13 +1387,36 @@ export function MonsterMatchHUD({
           </div>
         </div>
 
-        {/* BOTTOM-RIGHT: Ergonomic Touch Buttons (Slotted Actives + 2 Base Skills + CLAW) */}
+        {/* BOTTOM-RIGHT: Teleport Prompt + Slotted Actives + Mana Bar + 3 Race Abilities + CLAW */}
         <div
           data-testid="monster-skill-cluster"
           onPointerDown={(e) => e.stopPropagation()}
           className="pointer-events-auto flex flex-col items-end gap-1.5 shrink-0"
         >
-          {/* Upper Row: Equipped Active Skills (e.g. King of Night, Hellfire EMP, Summon Demons) */}
+          {/* Pulsing Doppelganger Emerald Bait Teleport Quick-Button (3s window) */}
+          {canTeleportVictim && (
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="monster-teleport-victim-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleTeleportToVictim();
+                e.currentTarget.blur();
+              }}
+              className="animate-pulse min-h-[38px] px-3 py-1.5 rounded-xl border-2 border-emerald-300 bg-gradient-to-r from-[#1a0b2e] via-[#4c1d95] to-[#065f46] text-white shadow-[0_0_22px_rgba(52,211,153,0.65)] flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
+            >
+              <TeleportBlinkGlyph className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span className="text-[10px] font-black tracking-[0.08em] uppercase whitespace-nowrap">
+                Teleport to Victim
+              </span>
+              <span className="text-[10px] font-black font-mono-num tabular-nums text-emerald-200 whitespace-nowrap">
+                {raceEngine.emeraldTeleportWindowTimer.toFixed(1)}s
+              </span>
+            </button>
+          )}
+
+          {/* Upper Row: Equipped Draft/Crystal Active Skills (e.g. King of Night, Hellfire EMP, Summon Demons) */}
           {slottedActives.length > 0 && (
             <div className="flex items-center justify-end gap-1.5">
               {slottedActives.map((sk) => (
@@ -1099,17 +1433,44 @@ export function MonsterMatchHUD({
             </div>
           )}
 
-          {/* Lower Primary Row: 2 Fixed Base Skills (Shadow Dash, Blood Frenzy) + Claw Attack */}
-          <div className="flex items-end justify-end gap-1.5">
-            {baseActives.map((sk) => (
-              <ActiveSkillTouchButton
-                key={sk.id}
-                skill={sk}
-                cooldownSec={skillEngine.getSkillCooldown(sk.id as MonsterSkillId)}
-                activeRemainingSec={getActiveTimerForSkill(sk.id)}
-                locked={isPrep}
-                compact={compactSkillBtns}
-                onActivate={handleActivateSkill}
+          {/* Crimson / Purple Mana Bar (0–100) directly above the Monster Race skill buttons */}
+          <div
+            data-testid="monster-mana-bar"
+            className="w-full min-w-[186px] px-2 py-1 rounded-lg border border-fuchsia-500/45 bg-[#0d0714]/92 shadow-[0_4px_14px_rgba(0,0,0,0.65)]"
+          >
+            <div className="flex items-center justify-between gap-2 text-[8.5px] font-black tracking-[0.08em] uppercase leading-none">
+              <span className="text-fuchsia-300 truncate max-w-[110px]">{raceDef.name}</span>
+              <span
+                data-testid="monster-mana-value"
+                className="font-mono-num tabular-nums text-rose-200 shrink-0"
+              >
+                {Math.floor(currentMana)}/{raceEngine.maxMana} MANA
+              </span>
+            </div>
+            <div className="relative mt-1 h-2 rounded-full bg-[#1f0c1d] overflow-hidden border border-rose-900/70">
+              <div
+                className="h-full bg-gradient-to-r from-[#dc2626] via-[#c026d3] to-[#7c3aed] transition-[width] duration-100"
+                style={{ width: `${manaPct}%` }}
+              />
+              {/* 25 / 50 / 75 Mana tick markers */}
+              <span className="pointer-events-none absolute inset-y-0 left-1/4 w-px bg-black/45" />
+              <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-black/45" />
+              <span className="pointer-events-none absolute inset-y-0 left-3/4 w-px bg-black/45" />
+            </div>
+          </div>
+
+          {/* Lower Primary Row: Selected Race's 3 Abilities + Claw Attack */}
+          <div className="flex items-end justify-end gap-1">
+            {raceDef.abilities.map((ability) => (
+              <RaceAbilityTouchButton
+                key={ability.id}
+                ability={ability}
+                currentMana={currentMana}
+                cooldownSec={raceEngine.getAbilityCooldown(ability.slotIndex)}
+                activeRemainingSec={getActiveTimerForRaceAbility(ability.id)}
+                levelUnlocked={raceEngine.isAbilityUnlocked(ability.slotIndex)}
+                isPrep={isPrep}
+                onActivate={handleActivateRaceAbility}
               />
             ))}
 
@@ -1123,10 +1484,10 @@ export function MonsterMatchHUD({
                 onAttack();
                 e.currentTarget.blur();
               }}
-              className="w-[58px] h-[58px] rounded-full border-2 border-rose-400 bg-[#b91538] hover:bg-[#d61a43] text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-92 transition-transform shadow-[0_8px_22px_rgba(225,29,72,0.52)]"
+              className="w-[52px] h-[52px] rounded-full border-2 border-rose-400 bg-[#b91538] hover:bg-[#d61a43] text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-92 transition-transform shadow-[0_8px_22px_rgba(225,29,72,0.52)]"
             >
-              <ClawGlyph className="w-5 h-5" />
-              <span className="text-[7.5px] font-black tracking-[0.1em] leading-none">CLAW</span>
+              <ClawGlyph className="w-[18px] h-[18px]" />
+              <span className="text-[7px] font-black tracking-[0.1em] leading-none">CLAW</span>
             </button>
           </div>
         </div>

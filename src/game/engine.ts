@@ -30,6 +30,12 @@ import {
   type MonsterSkillActionResult,
   type MonsterSkillEngineCallbacks,
 } from '../monster/monsterSkillEngine';
+import {
+  MonsterRaceEngine,
+  type MonsterRaceActionResult,
+  type MonsterRaceEngineCallbacks,
+} from '../monster/monsterRaceEngine';
+import type { MonsterRaceAbilityId } from '../monster/monsterRaces';
 import type { MonsterSkillId } from '../monster/monsterSkills';
 import type {
   AudioPort,
@@ -435,9 +441,12 @@ export class GameEngine implements WorldView {
 
   readonly hellZone = new HellZoneSystem();
   readonly monsterSkillEngine = new MonsterSkillEngine();
+  readonly monsterRaceEngine = new MonsterRaceEngine();
   equippedMonsterSkills: string[] = [];
   private readonly hellZoneHooks: HellZoneCallbacks;
   private readonly monsterSkillHooks: MonsterSkillEngineCallbacks;
+  private readonly monsterRaceHooks: MonsterRaceEngineCallbacks;
+  private readonly decoyShadowProjectiles = new WeakSet<Projectile>();
 
   onBanner: ((text: string, tone: BannerTone) => void) | null = null;
   onEventFeed: ((text: string, tone: EventFeedTone) => void) | null = null;
@@ -463,6 +472,7 @@ export class GameEngine implements WorldView {
           if (this.monster.isPlayer) this.stats.dmg += dmg;
         }
         if (killed) {
+          this.monsterRaceEngine.onDemonKill();
           this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
         }
       },
@@ -519,6 +529,34 @@ export class GameEngine implements WorldView {
       onEventFeed: (text, tone) => this.onEventFeed?.(text, tone),
       onBanner: (text, tone) => this.onBanner?.(text, tone),
     };
+    this.monsterRaceHooks = {
+      ...this.monsterSkillHooks,
+      onGrantMonsterXp: (xp) => this.addMonsterXp(xp),
+      onGrantSurvivorCash: (survivorId, cash, label) => {
+        for (let i = 0; i < this.survivors.length; i++) {
+          const sv = this.survivors[i];
+          if (sv.id === survivorId && sv.alive) {
+            sv.cash += cash;
+            if (sv.isPlayer) {
+              this.stats.cash += cash;
+              this.audio.play('cash');
+              this.onEventFeed?.(`${label}: +$${cash}!`, 'info');
+            }
+            break;
+          }
+        }
+      },
+      getRoomIncomeRate: (rm) => {
+        if (rm.ownerId === null) return 0;
+        for (let i = 0; i < this.survivors.length; i++) {
+          const sv = this.survivors[i];
+          if (sv.id === rm.ownerId && sv.alive) {
+            return this.getIncomeRate(sv);
+          }
+        }
+        return 0;
+      },
+    };
     this.particlePool = Array.from({ length: PARTICLE_POOL_SIZE }, () => ({
       active: false,
       x: 0,
@@ -534,7 +572,31 @@ export class GameEngine implements WorldView {
   }
 
   get mapBlackoutTimer(): number {
-    return this.monsterSkillEngine.mapBlackoutTimer;
+    return Math.max(
+      this.monsterSkillEngine.mapBlackoutTimer,
+      this.monsterRaceEngine.eclipseBlackoutTimer,
+    );
+  }
+
+  activateMonsterRaceAbility(
+    slotOrId: 0 | 1 | 2 | MonsterRaceAbilityId,
+  ): MonsterRaceActionResult {
+    return this.monsterRaceEngine.activateAbility(
+      slotOrId,
+      this.monster,
+      this.survivors,
+      this.rooms,
+      this.phase === 'PREP',
+      this.monsterRaceHooks,
+    );
+  }
+
+  triggerEmeraldBaitTeleport(): MonsterRaceActionResult {
+    return this.monsterRaceEngine.triggerEmeraldBaitTeleport(
+      this.monster,
+      this.survivors,
+      this.monsterRaceHooks,
+    );
   }
 
   hasMonsterSkill(skillId: string): boolean {
@@ -699,6 +761,7 @@ export class GameEngine implements WorldView {
     this.equippedMonsterSkills.length = 0;
     this.hellZone.reset();
     this.monsterSkillEngine.resetForMatch();
+    this.monsterRaceEngine.resetForMatch();
     this.contractOffer = {
       options: [],
       timer: 0,
@@ -1408,6 +1471,7 @@ export class GameEngine implements WorldView {
     this.spawnWoodsWave();
     this.hellZone.reset(this.monster?.dmg);
     this.monsterSkillEngine.resetForMatch();
+    this.monsterRaceEngine.resetForMatch();
     this.audio.setPaused(false);
     this.audio.setPhaseAtmosphere(this.phase, true);
   }
@@ -1509,6 +1573,7 @@ export class GameEngine implements WorldView {
     if (this.nightEvent?.id === 'blood_moon' && this.nightEvent.timer > 0) {
       tot *= 2;
     }
+    tot *= this.monsterRaceEngine.getRoomIncomeMultiplier(s.roomId);
     return Math.round(tot * 10) / 10;
   }
 
@@ -2974,6 +3039,7 @@ export class GameEngine implements WorldView {
     m.hp = Math.max(0, m.hp - dealt);
     m.hitT = 0.14;
     this.hellZone.markMonsterCombat();
+    this.monsterRaceEngine.onMonsterDamaged(m, this.monsterRaceHooks);
 
     if (fromPlayer && this.playerRole === 'survivor') {
       this.stats.dmg += dealt;
@@ -2982,6 +3048,7 @@ export class GameEngine implements WorldView {
     if (
       opts &&
       !this.monsterSkillEngine.isKnockbackImmune() &&
+      !this.monsterRaceEngine.isKnockbackImmune() &&
       ((opts.knockbackX ?? 0) !== 0 || (opts.knockbackY ?? 0) !== 0)
     ) {
       this.nav.moveWithCollision(
@@ -3253,7 +3320,8 @@ export class GameEngine implements WorldView {
     const cd =
       (frenzy ? baseCd * 0.58 : baseCd) *
       slowMult *
-      this.monsterSkillEngine.getAttackCooldownMultiplier();
+      this.monsterSkillEngine.getAttackCooldownMultiplier() *
+      this.monsterRaceEngine.getAttackCooldownMultiplier();
     const dmg = Math.round(m.dmg * (frenzy ? 1.25 : 1));
     const doorDmg = dmg;
 
@@ -3271,9 +3339,13 @@ export class GameEngine implements WorldView {
         const lDist = Math.max(1, Math.hypot(s.x - m.x, s.y - m.y));
         m.lungeX = ((s.x - m.x) / lDist) * 16;
         m.lungeY = ((s.y - m.y) / lDist) * 16;
-        s.hp -= dmg;
+        const hitDmg = Math.round(
+          dmg * this.monsterRaceEngine.consumeFalseSkinStrikeMultiplier(m, this.monsterRaceHooks),
+        );
+        s.hp -= hitDmg;
         s.hitT = 0.28;
-        this.monsterSkillEngine.applyMeleeLifesteal(m, dmg);
+        this.monsterSkillEngine.applyMeleeLifesteal(m, hitDmg);
+        this.monsterRaceEngine.onSurvivorHit();
         this.audio.play('bang');
         this.shake = Math.max(this.shake, 7);
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
@@ -3285,9 +3357,9 @@ export class GameEngine implements WorldView {
           maxLife: 0.22,
         });
         this.spawnParticles(s.x, s.y, '#ef4444', 10, 110);
-        this.spawnFloat(s.x, s.y - 24, `-${dmg}`, '#fb7185');
+        this.spawnFloat(s.x, s.y - 24, `-${hitDmg}`, '#fb7185');
         this.addMonsterXp(Config.MONSTER_KILL_XP);
-        if (m.isPlayer) this.stats.dmg += dmg;
+        if (m.isPlayer) this.stats.dmg += hitDmg;
 
         if (s.hp <= 0) {
           this.stats.kills++;
@@ -3334,7 +3406,13 @@ export class GameEngine implements WorldView {
           m.lungeX = ((rm.door.x - m.x) / dDist) * 18;
           m.lungeY = ((rm.door.y - m.y) / dDist) * 18;
 
-          const doorStrike = this.monsterSkillEngine.rollDoorStrike(doorDmg);
+          const ambushDoorMult = this.monsterRaceEngine.consumeFalseSkinStrikeMultiplier(
+            m,
+            this.monsterRaceHooks,
+          );
+          const doorStrike = this.monsterSkillEngine.rollDoorStrike(
+            Math.round(doorDmg * ambushDoorMult),
+          );
           let actualDoorDmg = doorStrike.dmg;
           let siegeProc = false;
           if (m.evolutions.includes('siege_breaker')) {
@@ -3350,6 +3428,7 @@ export class GameEngine implements WorldView {
 
           rm.doorHp = Math.max(0, rm.doorHp - actualDoorDmg);
           this.monsterSkillEngine.applyMeleeLifesteal(m, actualDoorDmg);
+          this.monsterRaceEngine.onMonsterDoorHit(rm, actualDoorDmg);
           rm.doorFlash = 1;
           rm.doorRecoil = 1;
 
@@ -3724,6 +3803,13 @@ export class GameEngine implements WorldView {
     }
     this.updateMonster(dt);
     this.monsterSkillEngine.update(dt, this.monster, this.rooms, this.monsterSkillHooks);
+    this.monsterRaceEngine.update(
+      dt,
+      this.monster,
+      this.survivors,
+      this.rooms,
+      this.monsterRaceHooks,
+    );
     this.hellZone.update(
       dt,
       this.survivors,
@@ -3868,9 +3954,10 @@ export class GameEngine implements WorldView {
         ? s.speed * this.getPlayerContractModifiers().moveSpeedMult
         : s.speed;
       const moveSpeed =
-        s.y < 0
+        (s.y < 0
           ? baseSpeed * Config.WOODS_SPEED_MULT
-          : baseSpeed * this.hellZone.getSurvivorSpeedMultiplier(s.x, s.y);
+          : baseSpeed * this.hellZone.getSurvivorSpeedMultiplier(s.x, s.y)) *
+        this.monsterRaceEngine.getSurvivorSpeedMultiplier(s.id);
 
       if (s.stunT > 0) {
         s.vx = 0;
@@ -5029,37 +5116,42 @@ export class GameEngine implements WorldView {
           if (powerCutActive) continue;
           if (this.phase !== 'PREP') {
             const cfg = Config.TURRETS[b.lv];
-            const nearAlliedDemon = this.monsterSkillEngine.findNearestAlliedDemon(
-              sl.x,
-              sl.y,
-              cfg.rng,
-            );
+            const nearDecoy = this.monsterRaceEngine.findDecoyShadowInRange(sl.x, sl.y, cfg.rng);
+            const nearAlliedDemon = nearDecoy
+              ? null
+              : this.monsterSkillEngine.findNearestAlliedDemon(sl.x, sl.y, cfg.rng);
             const monsterDist =
-              this.phase === 'NIGHT' && m && m.hp > 0
+              this.phase === 'NIGHT' && m && m.hp > 0 && !this.monsterRaceEngine.isMonsterInvisible()
                 ? Math.hypot(m.x - sl.x, m.y - sl.y)
                 : Infinity;
             const monsterInRange = monsterDist <= cfg.rng;
             const nearZombie = this.findNearestZombie(sl.x, sl.y, cfg.rng);
-            const targetIsAlliedDemon = nearAlliedDemon !== null;
+            const targetIsDecoy = nearDecoy !== null;
+            const targetIsAlliedDemon = !targetIsDecoy && nearAlliedDemon !== null;
             const targetIsZombie =
+              !targetIsDecoy &&
               !targetIsAlliedDemon &&
               nearZombie !== null &&
               (!monsterInRange ||
                 Math.hypot(nearZombie.x - sl.x, nearZombie.y - sl.y) < monsterDist);
 
-            if (targetIsAlliedDemon || monsterInRange || targetIsZombie) {
+            if (targetIsDecoy || targetIsAlliedDemon || monsterInRange || targetIsZombie) {
               const tx =
-                targetIsAlliedDemon && nearAlliedDemon
-                  ? nearAlliedDemon.x
-                  : targetIsZombie && nearZombie
-                    ? nearZombie.x
-                    : m!.x;
+                targetIsDecoy && nearDecoy
+                  ? nearDecoy.x
+                  : targetIsAlliedDemon && nearAlliedDemon
+                    ? nearAlliedDemon.x
+                    : targetIsZombie && nearZombie
+                      ? nearZombie.x
+                      : m!.x;
               const ty =
-                targetIsAlliedDemon && nearAlliedDemon
-                  ? nearAlliedDemon.y - 6
-                  : targetIsZombie && nearZombie
-                    ? nearZombie.y - 8
-                    : m!.y - 14;
+                targetIsDecoy && nearDecoy
+                  ? nearDecoy.y - 6
+                  : targetIsAlliedDemon && nearAlliedDemon
+                    ? nearAlliedDemon.y - 6
+                    : targetIsZombie && nearZombie
+                      ? nearZombie.y - 8
+                      : m!.y - 14;
               const targetAng = Math.atan2(ty - sl.y, tx - sl.x);
               let diff = targetAng - b.angle;
               while (diff > Math.PI) diff -= Math.PI * 2;
@@ -5096,6 +5188,8 @@ export class GameEngine implements WorldView {
                 };
                 if (targetIsZombie) {
                   this.doorGrateProjectiles.add(proj);
+                } else if (targetIsDecoy) {
+                  this.decoyShadowProjectiles.add(proj);
                 } else if (targetIsAlliedDemon && nearAlliedDemon) {
                   this.alliedDemonProjectiles.set(proj, nearAlliedDemon.id);
                 }
@@ -5366,6 +5460,7 @@ export class GameEngine implements WorldView {
       bloodMoonMult *
       hunterMult *
       this.monsterSkillEngine.getMoveSpeedMultiplier(m.y) *
+      this.monsterRaceEngine.getMoveSpeedMultiplier() *
       (m.skills.frenzy.act > 0 ? 1.25 : 1) *
       (m.skills.dash.act > 0 ? 2.1 : 1) *
       slowMoveMult;
@@ -5382,11 +5477,13 @@ export class GameEngine implements WorldView {
       if (
         (m.skills.dash.act > 0 ||
           this.monsterSkillEngine.shadowDashTimer > 0 ||
+          this.monsterRaceEngine.hunterLeapTimer > 0 ||
           m.phantomStepT > 0 ||
           m.hunterChaseActive) &&
         Math.random() <
           (m.skills.dash.act > 0 ||
           this.monsterSkillEngine.shadowDashTimer > 0 ||
+          this.monsterRaceEngine.hunterLeapTimer > 0 ||
           m.phantomStepT > 0
             ? 0.6
             : 0.22)
@@ -5398,6 +5495,7 @@ export class GameEngine implements WorldView {
           a:
             m.skills.dash.act > 0 ||
             this.monsterSkillEngine.shadowDashTimer > 0 ||
+            this.monsterRaceEngine.hunterLeapTimer > 0 ||
             m.phantomStepT > 0
               ? 0.65
               : 0.42,
@@ -5525,6 +5623,22 @@ export class GameEngine implements WorldView {
         }
       }
 
+      // 2b. Survivor shots hitting Blood Weaver Parasite Cocoons or Cursed Mimic Crates
+      if (
+        isSurvivorShot &&
+        this.monsterRaceEngine.handleSurvivorProjectileSegment(
+          p.px,
+          p.py,
+          nextX,
+          nextY,
+          p.shooterId,
+          this.monsterRaceHooks,
+        )
+      ) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
       // 3. Survivor-vs-Survivor PvP continuous collision (zero allocations; closed doors still protect targets)
       if (isSurvivorShot && !this.crateTargetedProjectiles.has(p)) {
         let hitSurv: Survivor | null = null;
@@ -5582,7 +5696,9 @@ export class GameEngine implements WorldView {
           kbY = (kdy / kd) * p.knockback;
         }
         const alliedDemonId = this.alliedDemonProjectiles.get(p);
-        if (alliedDemonId !== undefined) {
+        if (this.decoyShadowProjectiles.has(p)) {
+          this.monsterRaceEngine.damageDecoyShadow(p.dmg, this.monsterRaceHooks);
+        } else if (alliedDemonId !== undefined) {
           this.monsterSkillEngine.damageAlliedDemon(alliedDemonId, p.dmg, this.monsterSkillHooks);
         } else if (p.targetZombieId !== undefined) {
           let z: WoodlandZombie | null = null;

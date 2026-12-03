@@ -9,11 +9,19 @@ import {
   MONSTER_SKINS,
   getMonsterLevelProgress,
   getMonsterSkinById,
+  isRaceAbilityUnlocked,
   monsterProgressionService,
   type MonsterProgressionState,
   type MonsterSkinDefinition,
   type MonsterSkinId,
 } from './monsterProgression';
+import {
+  MONSTER_RACES,
+  getMonsterRaceById,
+  type MonsterRaceAbilityDefinition,
+  type MonsterRaceDefinition,
+  type MonsterRaceId,
+} from './monsterRaces';
 import {
   MONSTER_CODEX_TIERS,
   getMonsterSkillsByTier,
@@ -136,6 +144,171 @@ function MonsterSkinSigil({ skin }: { skin: MonsterSkinDefinition }) {
   );
 }
 
+function LockGeomIcon({ className = 'w-3 h-3' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+      <rect
+        x="3"
+        y="7"
+        width="10"
+        height="7.5"
+        rx="1.5"
+        fill="currentColor"
+        fillOpacity="0.18"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function MonsterRaceSigil({
+  race,
+  className = 'w-7 h-7',
+}: {
+  race: MonsterRaceDefinition;
+  className?: string;
+}) {
+  if (race.iconPath) {
+    return (
+      <img
+        src={race.iconPath}
+        alt=""
+        aria-hidden="true"
+        className={`${className} object-contain shrink-0`}
+      />
+    );
+  }
+
+  if (race.id === 'blood_weaver') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        fill="none"
+        className={`${className} shrink-0`}
+        style={{ filter: `drop-shadow(0 0 6px ${race.glowColor})` }}
+        aria-hidden="true"
+      >
+        <polygon
+          points="16,3 27,10 27,22 16,29 5,22 5,10"
+          fill={race.primaryColor}
+          fillOpacity="0.4"
+          stroke={race.accentColor}
+          strokeWidth="1.5"
+        />
+        <line x1="16" y1="3" x2="16" y2="29" stroke={race.accentColor} strokeWidth="1" opacity="0.65" />
+        <line x1="5" y1="10" x2="27" y2="22" stroke={race.accentColor} strokeWidth="1" opacity="0.65" />
+        <line x1="27" y1="10" x2="5" y2="22" stroke={race.accentColor} strokeWidth="1" opacity="0.65" />
+        <polygon points="16,10 20.5,16 16,22 11.5,16" fill={race.accentColor} />
+        <circle cx="14.5" cy="15" r="1.1" fill="#090406" />
+        <circle cx="17.5" cy="15" r="1.1" fill="#090406" />
+      </svg>
+    );
+  }
+
+  if (race.id === 'doppelganger') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        fill="none"
+        className={`${className} shrink-0`}
+        style={{ filter: `drop-shadow(0 0 6px ${race.glowColor})` }}
+        aria-hidden="true"
+      >
+        <polygon
+          points="16,3 27,16 16,29 5,16"
+          fill={race.primaryColor}
+          fillOpacity="0.55"
+          stroke={race.accentColor}
+          strokeWidth="1.6"
+        />
+        <line x1="16" y1="3" x2="16" y2="29" stroke="#e9d5ff" strokeWidth="1.2" strokeDasharray="2 2" />
+        <polygon points="10.5,14 14.2,15.5 11.2,17.5" fill="#e9d5ff" />
+        <polygon points="21.5,14 17.8,15.5 20.8,17.5" fill={race.accentColor} />
+        <polyline points="11.5,21 16,23 20.5,21" stroke={race.accentColor} strokeWidth="1.3" />
+      </svg>
+    );
+  }
+
+  // Default: blood_lycan
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      fill="none"
+      className={`${className} shrink-0`}
+      style={{ filter: `drop-shadow(0 0 6px ${race.glowColor})` }}
+      aria-hidden="true"
+    >
+      <polygon points="6,13 9.5,4 13.5,11" fill={race.accentColor} />
+      <polygon points="26,13 22.5,4 18.5,11" fill={race.accentColor} />
+      <polygon
+        points="16,7 25,14 22,26 16,29 10,26 7,14"
+        fill={race.primaryColor}
+        stroke={race.accentColor}
+        strokeWidth="1.6"
+      />
+      <polygon points="11,16 14.5,17.5 11.8,19" fill="#fed7aa" />
+      <polygon points="21,16 17.5,17.5 20.2,19" fill="#fed7aa" />
+      <polyline points="12,23 14.5,21 16,24 17.5,21 20,23" stroke={race.accentColor} strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+function RaceAbilityRow({
+  ability,
+  unlocked,
+}: {
+  ability: MonsterRaceAbilityDefinition;
+  unlocked: boolean;
+}) {
+  return (
+    <div
+      data-testid={`monster-race-ability-${ability.id}`}
+      className={`p-2 rounded-lg border transition-colors ${
+        unlocked
+          ? 'bg-[#17090e] border-red-900/65'
+          : 'bg-[#100609]/85 border-red-950/75 opacity-75'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            className="w-2.5 h-2.5 rotate-45 shrink-0 border"
+            style={{
+              backgroundColor: unlocked ? ability.accentColor : 'transparent',
+              borderColor: unlocked ? ability.accentColor : '#6b7280',
+            }}
+            aria-hidden="true"
+          />
+          <span className="text-[11px] font-extrabold text-[#fff1f0] truncate">
+            {ability.name}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0 text-[9.5px] font-extrabold font-mono-num tabular-nums">
+          <span className="text-fuchsia-300">{ability.manaCost}M</span>
+          <span className="text-rose-200/70">{ability.cooldownSec}s</span>
+        </div>
+      </div>
+
+      <p className="mt-1 text-[10px] leading-snug text-stone-300">{ability.description}</p>
+
+      <div className="mt-1.5 flex items-center justify-between text-[9.5px] font-bold">
+        <span className="text-rose-300/70">Slot {ability.slotIndex + 1}</span>
+        {unlocked ? (
+          <span className="text-emerald-300 tracking-wide">Unlocked</span>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-amber-300/90">
+            <LockGeomIcon className="w-3 h-3 shrink-0" />
+            Unlocks at Monster Lv {ability.unlockLevel}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const TIER_LABEL: Record<MonsterSkillTier, { heading: string; costLabel: string; accentText: string; borderCls: string }> = {
   base: {
     heading: 'Base Innate Skills',
@@ -227,6 +400,18 @@ export function MonsterMenuTheme({
     () => getMonsterSkinById(monsterState.equippedSkinId) ?? MONSTER_SKINS[0],
     [monsterState.equippedSkinId],
   );
+  const allRaces = useMemo(() => Object.values(MONSTER_RACES), []);
+  const selectedRace = useMemo(
+    () => getMonsterRaceById(monsterState.selectedRaceId),
+    [monsterState.selectedRaceId],
+  );
+
+  const handleSelectRace = useCallback((raceId: MonsterRaceId) => {
+    const res = monsterProgressionService.selectRace(raceId);
+    if (res.ok) {
+      setMonsterState(res.state);
+    }
+  }, []);
 
   const baseSkills = useMemo(() => getMonsterSkillsByTier('base'), []);
   const groupedCodexTiers = useMemo(() => {
@@ -434,6 +619,71 @@ export function MonsterMenuTheme({
                       );
                     })}
                   </div>
+                </div>
+              </section>
+
+              {/* Dark-Infernal Geometric Monster Race Selector */}
+              <section
+                aria-label="Monster Race Selector"
+                data-testid="monster-race-selector"
+                className="p-3 rounded-xl bg-[#14070a]/95 border border-red-800/65 shadow-[0_0_20px_rgba(153,27,27,0.18)] flex flex-col gap-2.5"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <div className="text-[10.5px] font-extrabold tracking-wider text-rose-400">
+                      Monster Bloodline
+                    </div>
+                    <div className="text-xs font-extrabold text-white leading-tight">
+                      {selectedRace.name} · <span className="text-rose-300/85">{selectedRace.title}</span>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-extrabold font-mono-num text-fuchsia-300 shrink-0">
+                    100 MANA
+                  </span>
+                </div>
+
+                {/* Dynamic Race Cards from MONSTER_RACES */}
+                <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Select Monster Race">
+                  {allRaces.map((race) => {
+                    const isSelected = race.id === selectedRace.id;
+                    return (
+                      <button
+                        key={race.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        data-testid={`monster-race-card-${race.id}`}
+                        onClick={() => handleSelectRace(race.id)}
+                        style={{
+                          borderColor: isSelected ? race.accentColor : 'rgba(127, 29, 29, 0.55)',
+                          boxShadow: isSelected ? `0 0 14px ${race.glowColor}` : 'none',
+                        }}
+                        className={`flex flex-col items-center text-center gap-1 p-2 rounded-xl border transition-transform active:scale-[0.97] cursor-pointer ${
+                          isSelected ? 'bg-[#210a11]' : 'bg-[#100508] hover:bg-[#19080d]'
+                        }`}
+                      >
+                        <MonsterRaceSigil race={race} className="w-7 h-7" />
+                        <span className="text-[10px] font-extrabold text-white leading-tight line-clamp-2">
+                          {race.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[10.5px] leading-snug text-rose-100/80">
+                  {selectedRace.description}
+                </p>
+
+                {/* Selected Race's 3 Abilities with Mana, CD, Description & Lock Status */}
+                <div className="flex flex-col gap-1.5">
+                  {selectedRace.abilities.map((ability) => (
+                    <RaceAbilityRow
+                      key={ability.id}
+                      ability={ability}
+                      unlocked={isRaceAbilityUnlocked(selectedRace.id, ability.slotIndex, progress.level)}
+                    />
+                  ))}
                 </div>
               </section>
 
