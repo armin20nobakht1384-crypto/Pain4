@@ -22,10 +22,49 @@ export function shouldRetargetDoor(engagedHp: number, currentHp: number, maxHp: 
   return engagedHp - currentHp > maxHp * Config.MONSTER_RETARGET_DMG_PCT;
 }
 
+interface BotForestCrateView {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  tier: 'wooden' | 'silver';
+  zone: 1 | 2 | 3;
+  hp: number;
+  maxHp: number;
+  broken: boolean;
+}
+
+interface BotForestPickupView {
+  id: number;
+  x: number;
+  y: number;
+  kind: 'cash' | 'soul_shards' | 'emeralds';
+  amount: number;
+  collectDelay: number;
+  collected: boolean;
+}
+
+interface BotExtendedWorldView extends WorldView {
+  forestCrates?: BotForestCrateView[];
+  forestPickups?: BotForestPickupView[];
+}
+
+interface SurvivorBotMemory {
+  path: Vec2[];
+  repathT: number;
+  targetCrateId: number | null;
+  lastX: number;
+  lastY: number;
+  stuckT: number;
+}
+
 export class BotController implements IActorController {
   private readonly nav: GridNav;
   private readonly rng: () => number;
   private thinkT = 0;
+
+  // Survivor bot private AI state
+  private readonly survivorMem = new Map<string, SurvivorBotMemory>();
 
   // Monster bot private AI state (never stored on engine's Monster entity)
   private monsterRoomId: number | null = null;
@@ -46,6 +85,7 @@ export class BotController implements IActorController {
 
   reset(): void {
     this.thinkT = 0;
+    this.survivorMem.clear();
     this.monsterRoomId = null;
     this.monsterEngagedHp = Config.MONSTERS[0].hp;
     this.monsterRetreat = false;
@@ -58,6 +98,22 @@ export class BotController implements IActorController {
     this.monsterStuckT = 0;
   }
 
+  private getSurvivorMemory(s: Survivor): SurvivorBotMemory {
+    let mem = this.survivorMem.get(s.id);
+    if (!mem) {
+      mem = {
+        path: [],
+        repathT: 0,
+        targetCrateId: null,
+        lastX: s.x,
+        lastY: s.y,
+        stuckT: 0,
+      };
+      this.survivorMem.set(s.id, mem);
+    }
+    return mem;
+  }
+
   update(dt: number, world: WorldView, dispatch: CommandDispatcher): void {
     if (world.mode !== 'PLAYING') return;
 
@@ -65,72 +121,329 @@ export class BotController implements IActorController {
     const slow = this.thinkT <= 0;
     if (slow) this.thinkT = 0.45;
 
+    const claimedInTick = new Set<number>();
+    for (const sv of world.survivors) {
+      if (sv.roomId !== null) claimedInTick.add(sv.roomId);
+      if (sv.claimRoomId !== null) claimedInTick.add(sv.claimRoomId);
+    }
+
+    let botIdx = 0;
     for (const s of world.survivors) {
       if (s.isPlayer || !s.alive) continue;
-      this.updateSurvivorBot(s, slow, world, dispatch);
+      this.updateSurvivorBot(s, botIdx, dt, slow, world as BotExtendedWorldView, dispatch, claimedInTick);
+      botIdx++;
     }
 
     const m = world.monster;
     if (m && !m.isPlayer && m.hp > 0) {
-      this.updateMonsterBot(m, dt, slow, world, dispatch);
+      this.updateMonsterBot(m, dt, slow, world as BotExtendedWorldView, dispatch);
     }
+  }
+
+  private isBotInsideRoom(s: Survivor, r: WorldView['rooms'][number]): boolean {
+    return s.x >= r.x + 6 && s.x <= r.x + r.w - 6 && s.y >= r.y + 6 && s.y <= r.y + r.h - 6;
+  }
+
+  private steerSurvivorToPoint(
+    s: Survivor,
+    mem: SurvivorBotMemory,
+    tx: number,
+    ty: number,
+    world: BotExtendedWorldView,
+    dispatch: CommandDispatcher,
+  ): void {
+    const steerDirect = (px: number, py: number) => {
+      const dx = px - s.x;
+      const dy = py - s.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 4) {
+        if (s.y < 0 && mem.stuckT > 0.25) {
+          const perpX = -dy / d;
+          const perpY = dx / d;
+          const vx = dx / d + perpX * 0.65;
+          const vy = dy / d + perpY * 0.65;
+          const vm = Math.max(0.001, Math.hypot(vx, vy));
+          dispatch(s.id, { type: 'moveVec', dx: vx / vm, dy: vy / vm });
+        } else {
+          dispatch(s.id, { type: 'moveVec', dx: dx / d, dy: dy / d });
+        }
+      } else {
+        dispatch(s.id, { type: 'moveVec', dx: 0, dy: 0 });
+      }
+    };
+
+    // Both bot and target are in the Forest (y < 0)
+    if (s.y < 0 && ty < 0) {
+      mem.path = [];
+      steerDirect(tx, ty);
+      return;
+    }
+
+    // Bot is in the castle (y >= 0) and wants to enter the Forest (ty < 0)
+    if (s.y >= 0 && ty < 0) {
+      if (Math.abs(s.x - Config.WOODS_GATE_X) < Config.WOODS_GATE_HALF_W - 10 && s.y < 88) {
+        mem.path = [];
+        steerDirect(Config.WOODS_GATE_X, -32);
+        return;
+      }
+      tx = Config.WOODS_GATE_X;
+      ty = Config.WOODS_GATE_Y + 12;
+    } else if (s.y < 0 && ty >= 0) {
+      // Bot is in the Forest (y < 0) and wants to return into the castle (ty >= 0)
+      mem.path = [];
+      steerDirect(Config.WOODS_GATE_X, Config.WOODS_GATE_Y + 28);
+      return;
+    }
+
+    if (mem.path.length === 0 || mem.repathT <= 0) {
+      mem.path = this.nav.findPath(s.x, s.y, tx, ty, world.rooms, s, false);
+      mem.repathT = 0.7;
+    }
+    if (mem.path.length > 0) {
+      const wp = mem.path[0];
+      const dx = wp.x - s.x;
+      const dy = wp.y - s.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 12) {
+        mem.path.shift();
+      } else {
+        dispatch(s.id, { type: 'moveVec', dx: dx / d, dy: dy / d });
+      }
+    } else {
+      steerDirect(tx, ty);
+    }
+  }
+
+  private findForestObjective(
+    s: Survivor,
+    botIdx: number,
+    world: BotExtendedWorldView,
+  ):
+    | { kind: 'pickup'; x: number; y: number }
+    | { kind: 'crate'; crate: BotForestCrateView }
+    | null {
+    // 1. Check nearby dropped Forest Pickups (Cash, Soul Shards, Emeralds)
+    const pickups = world.forestPickups;
+    if (pickups && pickups.length > 0) {
+      let bestPk: BotForestPickupView | null = null;
+      let bestPkDist = 260;
+      for (let i = 0; i < pickups.length; i++) {
+        const pk = pickups[i];
+        if (pk.collected || pk.collectDelay > 0.05) continue;
+        const d = Math.hypot(pk.x - s.x, pk.y - s.y);
+        if (d < bestPkDist) {
+          bestPkDist = d;
+          bestPk = pk;
+        }
+      }
+      if (bestPk) {
+        return { kind: 'pickup', x: bestPk.x, y: bestPk.y };
+      }
+    }
+
+    // 2. Check nearby unopened Supply Crates or Cursed Emeralds
+    for (let i = 0; i < world.lootCrates.length; i++) {
+      const lc = world.lootCrates[i];
+      if (!lc.opened && Math.hypot(lc.x - s.x, lc.y - s.y) < 165) {
+        return { kind: 'pickup', x: lc.x, y: lc.y };
+      }
+    }
+    for (let i = 0; i < world.woodsEmeralds.length; i++) {
+      const em = world.woodsEmeralds[i];
+      if (!em.collected && Math.hypot(em.x - s.x, em.y - s.y) < 185) {
+        return { kind: 'pickup', x: em.x, y: em.y };
+      }
+    }
+
+    // 3. Locate an unbroken Wooden or Silver Forest Crate
+    const crates = world.forestCrates;
+    if (crates && crates.length > 0) {
+      let bestCrate: BotForestCrateView | null = null;
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < crates.length; i++) {
+        const fc = crates[i];
+        if (fc.broken || fc.hp <= 0) continue;
+        // Without a gun yet, prefer quick 20-HP Wooden Crates over 100-HP Silver Crates
+        const silverPenalty = fc.tier === 'silver' && s.gunLv === 0 ? 220 : 0;
+        const zonePenalty = fc.zone === 3 && world.phase === 'NIGHT' ? 140 : 0;
+        // Spread bots across different crates using botIdx offset
+        const spreadBias = ((fc.id + botIdx) % 3) * 18;
+        const dist = Math.hypot(fc.x - s.x, fc.y - s.y);
+        const score = dist + silverPenalty + zonePenalty + spreadBias;
+        if (score < bestScore) {
+          bestScore = score;
+          bestCrate = fc;
+        }
+      }
+      if (bestCrate) {
+        return { kind: 'crate', crate: bestCrate };
+      }
+    }
+
+    // Fallback to unopened supply crate anywhere in the forest
+    for (let i = 0; i < world.lootCrates.length; i++) {
+      const lc = world.lootCrates[i];
+      if (!lc.opened) {
+        return { kind: 'pickup', x: lc.x, y: lc.y };
+      }
+    }
+    return null;
   }
 
   private updateSurvivorBot(
     s: Survivor,
+    botIdx: number,
+    dt: number,
     slow: boolean,
-    world: WorldView,
+    world: BotExtendedWorldView,
     dispatch: CommandDispatcher,
+    claimedInTick: Set<number>,
   ): void {
-    // 1. Claim an empty room
+    // 1. Claim an empty room on match start
     if (s.roomId === null && s.path.length === 0) {
-      const open = world.rooms.filter((r) => r.ownerId === null);
-      if (open.length > 0) {
-        const pick = open[Math.floor(Math.random() * open.length)];
+      const open = world.rooms.filter((r) => r.ownerId === null && !claimedInTick.has(r.id));
+      const pool = open.length > 0 ? open : world.rooms.filter((r) => r.ownerId === null);
+      if (pool.length > 0) {
+        const pick = pool[Math.floor(this.rng() * pool.length)];
+        claimedInTick.add(pick.id);
         dispatch(s.id, { type: 'walkToRoom', roomId: pick.id });
       }
       return;
     }
 
-    // 2. Daylight Hunt steering
-    if (s.isHunting && world.monster) {
-      if (world.phase !== 'DAY' || world.phaseTimer <= 7.5) {
-        dispatch(s.id, { type: 'toggleHunt' });
-        return;
-      }
-      if (s.path.length === 0) {
-        const m = world.monster;
-        const dx = m.x - s.x;
-        const dy = m.y - s.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 155) {
-          dispatch(s.id, { type: 'moveVec', dx: dx / d, dy: dy / d });
-        } else if (d < 90 && d > 0.001) {
-          dispatch(s.id, { type: 'moveVec', dx: -dx / d, dy: -dy / d });
-        } else {
-          dispatch(s.id, { type: 'moveVec', dx: 0, dy: 0 });
-        }
-      }
-      return;
-    }
-
-    if (!slow || s.roomId === null) return;
+    if (s.roomId === null) return;
     const r = world.rooms[s.roomId];
     if (!r) return;
 
-    // 3. Coordinate Daylight Hunt
-    if (world.phase === 'DAY' && world.phaseTimer > 11 && !s.isHunting && s.gunLv >= 1) {
-      if (Math.random() < 0.4) {
-        dispatch(s.id, { type: 'toggleHunt' });
-        return;
+    const mem = this.getSurvivorMemory(s);
+    mem.repathT = Math.max(0, mem.repathT - dt);
+    mem.stuckT += dt;
+    if (mem.stuckT >= 0.45) {
+      if (Math.hypot(s.x - mem.lastX, s.y - mem.lastY) < 4) {
+        mem.path = [];
+      }
+      mem.lastX = s.x;
+      mem.lastY = s.y;
+      mem.stuckT = 0;
+    }
+
+    const m = world.monster;
+    const distToMonster =
+      m && m.hp > 0 ? Math.hypot(m.x - s.x, m.y - s.y) : Number.POSITIVE_INFINITY;
+
+    // Active Threat Shooting: fire at Monster or nearby Woodland Zombies whenever cooldown is ready
+    if (s.shootCd <= 0 && s.gunLv > 0) {
+      const monsterThreatNear =
+        world.phase !== 'PREP' &&
+        m &&
+        m.hp > 0 &&
+        (distToMonster <= 215 ||
+          (this.isBotInsideRoom(s, r) && Math.hypot(m.x - r.door.x, m.y - r.door.y) <= 135));
+      let zombieThreatNear = false;
+      for (let zi = 0; zi < world.zombies.length; zi++) {
+        const z = world.zombies[zi];
+        if (z.alive && z.hp > 0 && Math.hypot(z.x - s.x, z.y - s.y) <= 195) {
+          zombieThreatNear = true;
+          break;
+        }
+      }
+      if (monsterThreatNear || zombieThreatNear) {
+        dispatch(s.id, { type: 'fireShotgun' });
       }
     }
 
-    // 4. Smart Economy & Active Defense
-    if (!r.doorBroken && r.doorHp < r.doorMaxHp * 0.78 && r.repairCd <= 0 && r.repairActiveT <= 0) {
-      dispatch(s.id, { type: 'emergencyRepair' });
-    } else if (!r.doorBroken && r.doorHp < r.doorMaxHp * 0.5) {
+    // 2. Determine whether this bot should actively loot the Forest or retreat to its room
+    const nightCount = world.nightCount ?? 1;
+    const isDesignatedLooter =
+      world.phase === 'PREP' || world.phase === 'DAY'
+        ? botIdx < 3 // Route 2-3 bots into the Forest during Prep and Day
+        : nightCount <= 1
+          ? botIdx < 2 // Route 2 bots into the Forest during Night 1
+          : botIdx < 2 && s.cash < 130; // Later nights: loot if low on cash and safe
+
+    const monsterApproaching =
+      world.phase !== 'PREP' &&
+      m &&
+      m.hp > 0 &&
+      (distToMonster < 250 || (m.y < 35 && distToMonster < 340));
+    const lowHp = s.hp < s.maxHp * 0.5;
+    const doorUnderAttack =
+      world.phase !== 'PREP' && !r.doorBroken && r.doorHp < r.doorMaxHp * 0.82;
+    const richEnoughAtNight =
+      world.phase === 'NIGHT' && nightCount >= 2 && s.cash >= 165;
+
+    const shouldRetreatToRoom =
+      lowHp || monsterApproaching || doorUnderAttack || richEnoughAtNight;
+
+    const objective =
+      isDesignatedLooter && !shouldRetreatToRoom
+        ? this.findForestObjective(s, botIdx, world)
+        : null;
+
+    if (objective) {
+      if (s.isHunting) {
+        dispatch(s.id, { type: 'toggleHunt' });
+      }
+      if (objective.kind === 'pickup') {
+        this.steerSurvivorToPoint(s, mem, objective.x, objective.y, world, dispatch);
+      } else {
+        const fc = objective.crate;
+        const dCrate = Math.hypot(fc.x - s.x, fc.y - s.y);
+        if (s.y >= -8 || dCrate > 115) {
+          // Move into the Forest within clean firing range of the crate
+          const standY = Math.min(-18, fc.y + 72);
+          this.steerSurvivorToPoint(s, mem, fc.x, standY, world, dispatch);
+        } else {
+          // In firing range of the crate: stop/aim and shoot until broken
+          if (dCrate < 44) {
+            const dx = s.x - fc.x;
+            const dy = s.y - fc.y;
+            const d = Math.max(1, Math.hypot(dx, dy));
+            dispatch(s.id, { type: 'moveVec', dx: dx / d, dy: dy / d });
+          } else {
+            dispatch(s.id, { type: 'moveVec', dx: 0, dy: 0 });
+          }
+          if (s.shootCd <= 0) {
+            dispatch(s.id, { type: 'fireShotgun' });
+          }
+        }
+      }
+    } else if (!this.isBotInsideRoom(s, r)) {
+      // Sprint back to claimed room when Monster approaches, HP < 50%, or done looting
+      if (s.y < 14) {
+        this.steerSurvivorToPoint(
+          s,
+          mem,
+          Config.WOODS_GATE_X,
+          Config.WOODS_GATE_Y + 28,
+          world,
+          dispatch,
+        );
+      } else if (s.path.length === 0) {
+        dispatch(s.id, { type: 'walkToRoom', roomId: r.id });
+      }
+    } else if (Math.hypot(s.x - r.bed.x, s.y - r.bed.y) > 22 && s.path.length === 0) {
+      dispatch(s.id, { type: 'walkToRoom', roomId: r.id });
+    } else if (s.vx !== 0 || s.vy !== 0) {
+      dispatch(s.id, { type: 'moveVec', dx: 0, dy: 0 });
+    }
+
+    if (!slow) return;
+
+    // 3. Smart Economy, Door Repairs & Logical Room/Turret/Bed Upgrades
+    if (!r.doorBroken && r.doorHp < r.doorMaxHp * 0.82 && r.repairCd <= 0 && r.repairActiveT <= 0) {
+      if (this.isBotInsideRoom(s, r)) {
+        dispatch(s.id, { type: 'emergencyRepair' });
+      }
+    }
+    if (!r.doorBroken && r.doorHp < r.doorMaxHp * 0.58) {
       dispatch(s.id, { type: 'buyOrUpgrade', target: 'repair' });
+    }
+
+    // Equip Lv.1 Shotgun early so forest crate looting & door defense deal full shotgun damage
+    if (s.gunLv < 1 && s.cash >= Config.GUNS[1].cost) {
+      dispatch(s.id, { type: 'buyOrUpgrade', target: 'gun' });
+      return;
     }
 
     const emp = r.slots.findIndex((sl) => !sl.building);
@@ -140,17 +453,12 @@ export class BotController implements IActorController {
     const dr = r.slots.filter((sl) => sl.building && sl.building.kind === 'drone').length;
     const oc = r.slots.filter((sl) => sl.building && sl.building.kind === 'overclock').length;
 
-    const nextDoorCost = Config.DOORS[r.doorLv + 1]?.cost ?? 9999;
+    const nextBedCost = Config.BEDS[r.bedLv + 1]?.cost ?? 99999;
+    const nextDoorCost = Config.DOORS[r.doorLv + 1]?.cost ?? 99999;
+    const nextGunCost = Config.GUNS[s.gunLv + 1]?.cost ?? 99999;
 
-    if (r.doorLv < 2 && s.cash >= nextDoorCost) {
-      dispatch(s.id, { type: 'buyOrUpgrade', target: 'door' });
-    } else if (pr < 2 && emp !== -1 && s.cash >= Config.PRINTERS[0].cost) {
-      dispatch(s.id, {
-        type: 'buyOrUpgrade',
-        target: 'buildSlot',
-        slotIdx: emp,
-        kind: 'printer',
-      });
+    if (r.bedLv < 1 && s.cash >= nextBedCost) {
+      dispatch(s.id, { type: 'buyOrUpgrade', target: 'bed' });
     } else if (tu < 1 && emp !== -1 && s.cash >= Config.TURRETS[0].cost) {
       dispatch(s.id, {
         type: 'buyOrUpgrade',
@@ -158,14 +466,32 @@ export class BotController implements IActorController {
         slotIdx: emp,
         kind: 'turret',
       });
-    } else if (fr < 1 && emp !== -1 && s.cash >= Config.FROST_COILS[0].cost && this.rng() < 0.45) {
+    } else if (r.doorLv < 2 && s.cash >= nextDoorCost) {
+      dispatch(s.id, { type: 'buyOrUpgrade', target: 'door' });
+    } else if (r.bedLv < 2 && s.cash >= nextBedCost) {
+      dispatch(s.id, { type: 'buyOrUpgrade', target: 'bed' });
+    } else if (pr < 2 && emp !== -1 && s.cash >= Config.PRINTERS[0].cost) {
+      dispatch(s.id, {
+        type: 'buyOrUpgrade',
+        target: 'buildSlot',
+        slotIdx: emp,
+        kind: 'printer',
+      });
+    } else if (tu < 2 && emp !== -1 && s.cash >= Config.TURRETS[0].cost) {
+      dispatch(s.id, {
+        type: 'buyOrUpgrade',
+        target: 'buildSlot',
+        slotIdx: emp,
+        kind: 'turret',
+      });
+    } else if (fr < 1 && emp !== -1 && s.cash >= Config.FROST_COILS[0].cost && this.rng() < 0.5) {
       dispatch(s.id, {
         type: 'buyOrUpgrade',
         target: 'buildSlot',
         slotIdx: emp,
         kind: 'frost',
       });
-    } else if (dr < 1 && emp !== -1 && s.cash >= Config.REPAIR_DRONES[0].cost && this.rng() < 0.4) {
+    } else if (dr < 1 && emp !== -1 && s.cash >= Config.REPAIR_DRONES[0].cost && this.rng() < 0.45) {
       dispatch(s.id, {
         type: 'buyOrUpgrade',
         target: 'buildSlot',
@@ -177,7 +503,7 @@ export class BotController implements IActorController {
       pr + tu + fr + dr >= 2 &&
       emp !== -1 &&
       s.cash >= Config.OVERCLOCK_NODES[0].cost &&
-      this.rng() < 0.35
+      this.rng() < 0.4
     ) {
       dispatch(s.id, {
         type: 'buyOrUpgrade',
@@ -185,22 +511,34 @@ export class BotController implements IActorController {
         slotIdx: emp,
         kind: 'overclock',
       });
-    } else if (s.gunLv < 1 && s.cash >= Config.GUNS[1].cost) {
+    } else if (s.gunLv < 2 && s.cash >= nextGunCost && this.rng() < 0.45) {
       dispatch(s.id, { type: 'buyOrUpgrade', target: 'gun' });
     } else {
+      // Upgrade existing turrets, printers, bed, or door logically
+      const turretSlot = r.slots.findIndex(
+        (sl) =>
+          sl.building &&
+          sl.building.kind === 'turret' &&
+          Config.TURRETS[sl.building.lv + 1] &&
+          s.cash >= Config.TURRETS[sl.building.lv + 1].cost,
+      );
+      if (turretSlot !== -1 && this.rng() < 0.55) {
+        dispatch(s.id, { type: 'buyOrUpgrade', target: 'upgradeSlot', slotIdx: turretSlot });
+        return;
+      }
       const roll = this.rng();
-      if (roll < 0.28) {
+      if (roll < 0.3 && s.cash >= nextDoorCost) {
         dispatch(s.id, { type: 'buyOrUpgrade', target: 'door' });
-      } else if (roll < 0.5) {
+      } else if (roll < 0.58 && s.cash >= nextBedCost) {
         dispatch(s.id, { type: 'buyOrUpgrade', target: 'bed' });
-      } else if (roll < 0.76 && emp !== -1) {
+      } else if (roll < 0.78 && emp !== -1) {
         const subRoll = this.rng();
         const kind =
-          subRoll < 0.35
+          subRoll < 0.4
             ? 'turret'
-            : subRoll < 0.6
+            : subRoll < 0.65
               ? 'printer'
-              : subRoll < 0.8
+              : subRoll < 0.82
                 ? 'frost'
                 : 'drone';
         dispatch(s.id, {
@@ -222,7 +560,7 @@ export class BotController implements IActorController {
     m: Monster,
     dt: number,
     slow: boolean,
-    world: WorldView,
+    world: BotExtendedWorldView,
     dispatch: CommandDispatcher,
   ): void {
     if (world.phase === 'PREP') return;
@@ -322,7 +660,19 @@ export class BotController implements IActorController {
       return;
     }
 
-    // Night-Time Hunter Aggression: immediately prioritize ANY alive survivor outside a locked room (hallways or Cursed Woods)
+    if (this.monsterRetreat) {
+      if (Math.hypot(m.x - Config.CENTER_X, m.y - Config.CENTER_Y) > 18) {
+        follow(Config.CENTER_X, Config.CENTER_Y);
+      } else {
+        dispatch(m.id, { type: 'moveVec', dx: 0, dy: 0 });
+      }
+      if (m.hp < m.maxHp * 0.45 && m.skills.dash.cd <= 0) {
+        dispatch(m.id, { type: 'useSkill', skill: 'dash' });
+      }
+      return;
+    }
+
+    // Night-Time Hunter Aggression: immediately prioritize exposed survivors within range (or exposed player in woods)
     let exposedTarget: Survivor | null = null;
     let exposedDist = Number.POSITIVE_INFINITY;
     for (const s of world.survivors) {
@@ -337,6 +687,8 @@ export class BotController implements IActorController {
         s.y <= ownRoom.y + ownRoom.h - 6;
       if (safelyInside) continue;
       const d = Math.hypot(s.x - m.x, s.y - m.y);
+      // Allow bots in deep forest (>420px away) to loot on Night 1 while Monster pressures castle rooms
+      if (!s.isPlayer && s.y < -30 && d > 420 && (world.nightCount ?? 1) <= 1) continue;
       if (d < exposedDist) {
         exposedDist = d;
         exposedTarget = s;
@@ -351,18 +703,6 @@ export class BotController implements IActorController {
       if (exposedDist < 220 && m.skills.frenzy.cd <= 0) {
         dispatch(m.id, { type: 'useSkill', skill: 'frenzy' });
       } else if (exposedDist > 160 && exposedDist < 420 && m.skills.dash.cd <= 0) {
-        dispatch(m.id, { type: 'useSkill', skill: 'dash' });
-      }
-      return;
-    }
-
-    if (this.monsterRetreat) {
-      if (Math.hypot(m.x - Config.CENTER_X, m.y - Config.CENTER_Y) > 18) {
-        follow(Config.CENTER_X, Config.CENTER_Y);
-      } else {
-        dispatch(m.id, { type: 'moveVec', dx: 0, dy: 0 });
-      }
-      if (m.hp < m.maxHp * 0.45 && m.skills.dash.cd <= 0) {
         dispatch(m.id, { type: 'useSkill', skill: 'dash' });
       }
       return;
@@ -440,13 +780,20 @@ export class BotController implements IActorController {
 
         let best: number | null = null;
         let bestScore = -9999;
+        const isFirstNight = (world.nightCount ?? 1) <= 1;
         for (const r of preferred) {
           const turrets = r.slots.filter((sl) => sl.building && sl.building.kind === 'turret').length;
+          const distToDoor = Math.hypot(r.door.outX - m.x, r.door.outY - m.y);
+          const owner = world.survivors.find((s) => s.id === r.ownerId);
+          // Avoid deterministically tunneling index 0 (human player) from center spawn on Night 1
+          const night1PlayerGrace =
+            isFirstNight && owner?.isPlayer && distToDoor > 80 && preferred.length > 1 ? -180 : 0;
           const score =
             (r.doorBroken ? 220 : 0) -
             r.doorLv * 30 -
             turrets * 25 -
-            Math.hypot(r.door.outX - m.x, r.door.outY - m.y) * 0.1 +
+            distToDoor * 0.1 +
+            night1PlayerGrace +
             (this.rng() - 0.5) * 18;
           if (score > bestScore) {
             bestScore = score;

@@ -40,6 +40,67 @@ const INITIAL_BM_STATE: InMatchBlackMarketState = {
   emeraldsExchanged: 0,
 };
 
+interface MatchErrorBoundaryProps {
+  onReturnToTitle: () => void;
+  children: React.ReactNode;
+}
+
+interface MatchErrorBoundaryState {
+  error: Error | null;
+}
+
+class MatchErrorBoundary extends React.Component<
+  MatchErrorBoundaryProps,
+  MatchErrorBoundaryState
+> {
+  state: MatchErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): MatchErrorBoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    console.error('[MatchErrorBoundary]', error, info.componentStack);
+  }
+
+  render(): React.ReactNode {
+    if (this.state.error) {
+      return (
+        <div className="pointer-events-auto absolute inset-0 z-50 flex flex-col items-center justify-center bg-slate-950/95 p-5 text-center text-slate-100">
+          <div className="w-full max-w-sm rounded-xl border border-rose-500/60 bg-slate-900 p-4 shadow-2xl">
+            <h2 className="text-sm font-black uppercase tracking-wider text-rose-400">
+              Match Runtime Error Caught
+            </h2>
+            <p className="mt-2 break-words rounded bg-black/60 p-2.5 font-mono text-xs text-amber-300">
+              {this.state.error.message || String(this.state.error)}
+            </p>
+            <div className="mt-3 flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => this.setState({ error: null })}
+                className="rounded-lg border border-emerald-500/50 bg-emerald-950/80 px-3 py-1.5 text-xs font-bold text-emerald-300"
+              >
+                Resume View
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ error: null });
+                  this.props.onReturnToTitle();
+                }}
+                className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-200"
+              >
+                Back to Menu
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function createRoomBuilding(
   kind: BuildingKind,
   lv: number,
@@ -818,8 +879,9 @@ export default function App() {
         />
       )}
 
-      {screen === 'PLAYING' && hud && hud.playerRole === 'survivor' && runtimeRef.current && (
-        <KingOfNightBlackoutOverlay
+      <MatchErrorBoundary onReturnToTitle={handleReturnToTitle}>
+        {screen === 'PLAYING' && hud && hud.playerRole === 'survivor' && runtimeRef.current && (
+          <KingOfNightBlackoutOverlay
           engine={runtimeRef.current.engine}
           renderer={runtimeRef.current.renderer}
           playerRole={hud.playerRole}
@@ -918,6 +980,7 @@ export default function App() {
           onTitle={handleReturnToTitle}
         />
       )}
+      </MatchErrorBoundary>
 
       {screen === 'ENDED' && endResult && (
         <EndScreen

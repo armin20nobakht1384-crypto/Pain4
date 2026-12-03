@@ -235,7 +235,7 @@ export const RIFLE_AUTO_RANGE = 225;
 export const RIFLE_MANUAL_RANGE = 270;
 export const SHOTGUN_GEAR_CLOSE_RANGE = 135;
 export const SHOTGUN_GEAR_CLOSE_MULT = 1.25;
-export const SHOTGUN_GEAR_KNOCKBACK = 32;
+export const SHOTGUN_GEAR_KNOCKBACK = 15;
 
 export const FOREST_ZONE_1_MAX_DEPTH = 186; // y in [-186, 0]   (Zone 1: Near castle)
 export const FOREST_ZONE_2_MAX_DEPTH = 373; // y in [-373, -186) (Zone 2: Mid forest)
@@ -432,6 +432,7 @@ export class GameEngine implements WorldView {
   activeEquippedWeapon: BlackMarketGearId | null = null;
   activeEquippedWearable: BlackMarketGearId | null = null;
   private bloodhoundTimer = 0;
+  private monsterKnockbackAccum = 0;
   contractOffer: ContractOfferState = {
     options: [],
     timer: 0,
@@ -762,6 +763,7 @@ export class GameEngine implements WorldView {
     this.hellZone.reset();
     this.monsterSkillEngine.resetForMatch();
     this.monsterRaceEngine.resetForMatch();
+    this.monsterKnockbackAccum = 0;
     this.contractOffer = {
       options: [],
       timer: 0,
@@ -2259,19 +2261,24 @@ export class GameEngine implements WorldView {
         this.spawnParticles(r.door.x, r.door.y, '#4ade80', 9, 95);
         this.spawnFloat(r.door.x, r.door.y - 24, 'REPAIRING +30%', '#4ade80');
 
-        // Briefly knock Monster back slightly if touching/hugging the door
+        // Subtle micro-nudge if Monster is touching/hugging the door (capped to 14px)
         const m = this.monster;
         if (m && m.hp > 0 && Math.hypot(m.x - r.door.x, m.y - r.door.y) <= 78) {
           const pushDirX = r.door.outX - r.door.x;
           const pushDirY = r.door.outY - r.door.y;
           const pd = Math.max(1, Math.hypot(pushDirX, pushDirY));
-          this.nav.moveWithCollision(
-            m,
-            (pushDirX / pd) * Config.EMERGENCY_REPAIR_KNOCKBACK,
-            (pushDirY / pd) * Config.EMERGENCY_REPAIR_KNOCKBACK,
-            this.rooms,
-            true,
-          );
+          const rawKb = Math.min(14, Config.EMERGENCY_REPAIR_KNOCKBACK);
+          const allowedKb = Math.max(0, Math.min(rawKb, 16 - this.monsterKnockbackAccum));
+          if (allowedKb > 0) {
+            this.monsterKnockbackAccum += allowedKb;
+            this.nav.moveWithCollision(
+              m,
+              (pushDirX / pd) * allowedKb,
+              (pushDirY / pd) * allowedKb,
+              this.rooms,
+              true,
+            );
+          }
           this.shockwaves.push({
             x: r.door.x,
             y: r.door.y,
@@ -2519,7 +2526,7 @@ export class GameEngine implements WorldView {
       col: '#fb7185',
       isPlayer: s.isPlayer,
       laser: false,
-      knockback: 4,
+      knockback: 2.5,
       source: 'turret',
       targetZombieId,
       shooterId: s.id,
@@ -2560,7 +2567,7 @@ export class GameEngine implements WorldView {
           : Config.WOODS_SHOTGUN_AUTO_RANGE;
 
       const nearZombie = this.findNearestZombie(ox, oy, combatRange);
-      const allowPvpTarget = manual || this.phase !== 'PREP' || s.y < 0 || this.stats.time >= 2.0;
+      const allowPvpTarget = s.isPlayer && manual && this.phase !== 'PREP';
       const nearRival = allowPvpTarget
         ? this.findNearestPvpSurvivor(s, ox, oy, combatRange)
         : null;
@@ -2637,7 +2644,8 @@ export class GameEngine implements WorldView {
 
     // 1b. Inside own room: allow shooting an intruding rival Survivor OR a Raid Zombie besieging our door
     if (insideRoom && !s.isSleeping) {
-      const intruder = this.findNearestPvpSurvivor(s, ox, oy, 220);
+      const intruder =
+        s.isPlayer && this.phase !== 'PREP' ? this.findNearestPvpSurvivor(s, ox, oy, 220) : null;
       if (intruder) {
         if (isRifle) {
           this.fireRifleRound(s, ox, oy, intruder.x, intruder.y - 10, manual, undefined, false, true);
@@ -2769,7 +2777,9 @@ export class GameEngine implements WorldView {
     const totalDmg = (Config.GUNS[s.gunLv]?.dmg ?? Config.GUNS[1].dmg) * dmgMult * closeBonus;
     const pellets = Config.SHOTGUN_PELLETS;
     const pelletDmg = totalDmg / pellets;
-    const totalKb = hasEquippedShotgun ? SHOTGUN_GEAR_KNOCKBACK : Config.SHOTGUN_KNOCKBACK;
+    const totalKb = hasEquippedShotgun
+      ? SHOTGUN_GEAR_KNOCKBACK
+      : Math.min(13.5, Config.SHOTGUN_KNOCKBACK);
     const pelletKb = totalKb / pellets;
     const spreadAngles = forCrate ? [-0.035, 0, 0.035] : [-0.14, 0, 0.14];
 
@@ -3051,13 +3061,22 @@ export class GameEngine implements WorldView {
       !this.monsterRaceEngine.isKnockbackImmune() &&
       ((opts.knockbackX ?? 0) !== 0 || (opts.knockbackY ?? 0) !== 0)
     ) {
-      this.nav.moveWithCollision(
-        m,
-        opts.knockbackX ?? 0,
-        opts.knockbackY ?? 0,
-        this.rooms,
-        true,
-      );
+      const rawKx = Number.isFinite(opts.knockbackX) ? (opts.knockbackX ?? 0) : 0;
+      const rawKy = Number.isFinite(opts.knockbackY) ? (opts.knockbackY ?? 0) : 0;
+      const rawMag = Math.hypot(rawKx, rawKy);
+      if (rawMag > 0.001) {
+        const cappedMag = Math.min(15, rawMag, Math.max(0, 16 - this.monsterKnockbackAccum));
+        if (cappedMag > 0.05) {
+          this.monsterKnockbackAccum += cappedMag;
+          this.nav.moveWithCollision(
+            m,
+            (rawKx / rawMag) * cappedMag,
+            (rawKy / rawMag) * cappedMag,
+            this.rooms,
+            true,
+          );
+        }
+      }
     }
 
     if (opts?.particleCol) {
@@ -3337,8 +3356,13 @@ export class GameEngine implements WorldView {
         m.atkAnimT = 0.28;
         m.facing = s.x >= m.x ? 1 : -1;
         const lDist = Math.max(1, Math.hypot(s.x - m.x, s.y - m.y));
-        m.lungeX = ((s.x - m.x) / lDist) * 16;
-        m.lungeY = ((s.y - m.y) / lDist) * 16;
+        const dirX = (s.x - m.x) / lDist;
+        const dirY = (s.y - m.y) / lDist;
+        m.lungeX = dirX * 18;
+        m.lungeY = dirY * 18;
+        if (lDist > 22) {
+          this.nav.moveWithCollision(m, dirX * 3.5, dirY * 3.5, this.rooms, true);
+        }
         const hitDmg = Math.round(
           dmg * this.monsterRaceEngine.consumeFalseSkinStrikeMultiplier(m, this.monsterRaceHooks),
         );
@@ -3347,8 +3371,8 @@ export class GameEngine implements WorldView {
         this.monsterSkillEngine.applyMeleeLifesteal(m, hitDmg);
         this.monsterRaceEngine.onSurvivorHit();
         this.audio.play('bang');
-        this.shake = Math.max(this.shake, 7);
-        this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+        this.shake = Math.max(this.shake, 5.2);
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.035);
         this.slashArcs.push({
           x: s.x,
           y: s.y - 10,
@@ -3403,8 +3427,14 @@ export class GameEngine implements WorldView {
           m.atkAnimT = 0.28;
           m.facing = rm.door.x >= m.x ? 1 : -1;
           const dDist = Math.max(1, Math.hypot(rm.door.x - m.x, rm.door.y - m.y));
-          m.lungeX = ((rm.door.x - m.x) / dDist) * 18;
-          m.lungeY = ((rm.door.y - m.y) / dDist) * 18;
+          const dirX = (rm.door.x - m.x) / dDist;
+          const dirY = (rm.door.y - m.y) / dDist;
+          m.lungeX = dirX * 20;
+          m.lungeY = dirY * 20;
+          // Zero backward pushback on door attack; reset stuck timer so watchdog never snaps back
+          m.stuckTimer = 0;
+          m.lastCheckX = m.x;
+          m.lastCheckY = m.y;
 
           const ambushDoorMult = this.monsterRaceEngine.consumeFalseSkinStrikeMultiplier(
             m,
@@ -3452,19 +3482,19 @@ export class GameEngine implements WorldView {
             const kdx = pSurv.x - rm.door.x;
             const kdy = pSurv.y - rm.door.y;
             const kd = Math.max(1, Math.hypot(kdx, kdy));
-            this.shakeDirX = (kdx / kd) * (siegeProc ? 14 : 9);
-            this.shakeDirY = (kdy / kd) * (siegeProc ? 14 : 9);
+            this.shakeDirX = (kdx / kd) * (siegeProc ? 10 : 6);
+            this.shakeDirY = (kdy / kd) * (siegeProc ? 10 : 6);
             this.doorThreatFlash = 1.0;
           }
 
           if (siegeProc) {
-            this.defenderShakeT = 0.55;
-            this.shake = Math.max(this.shake, isPlayerRoom || m.isPlayer ? 12 : 6.5);
+            this.defenderShakeT = 0.45;
+            this.shake = Math.max(this.shake, isPlayerRoom || m.isPlayer ? 8.5 : 5.0);
             this.spawnFloat(rm.door.x, rm.door.y - 38, 'SIEGE BREAKER 2X!', '#f43f5e');
           } else {
             this.shake = Math.max(
               this.shake,
-              isPlayerRoom || m.isPlayer ? 7.5 : distToPlayer < 360 ? 3.5 : 0,
+              isPlayerRoom || m.isPlayer ? 5.2 : distToPlayer < 360 ? 2.8 : 0,
             );
           }
           this.slashArcs.push({
@@ -3562,9 +3592,74 @@ export class GameEngine implements WorldView {
   }
 
   update(rawDt: number): void {
-    const dt = Math.min(Math.max(0, rawDt), Config.MAX_DT);
+    const safeRawDt = Number.isFinite(rawDt) ? rawDt : 0.016;
+    const dt = Math.min(Math.max(0, safeRawDt), Config.MAX_DT);
     if (this.mode === 'PAUSED') return;
 
+    try {
+      this.stepSimulation(dt);
+    } catch (err) {
+      console.error('[GameEngine.update] Recovered from runtime exception:', err);
+    } finally {
+      this.sanitizeWorldState();
+    }
+  }
+
+  private sanitizeWorldState(): void {
+    const m = this.monster;
+    if (m) {
+      if (!Number.isFinite(m.x)) m.x = Config.CENTER_X;
+      if (!Number.isFinite(m.y)) m.y = Config.CENTER_Y;
+      if (!Number.isFinite(m.vx)) m.vx = 0;
+      if (!Number.isFinite(m.vy)) m.vy = 0;
+      if (!Number.isFinite(m.lungeX)) m.lungeX = 0;
+      if (!Number.isFinite(m.lungeY)) m.lungeY = 0;
+      if (!Number.isFinite(m.hp)) m.hp = Math.max(1, m.maxHp || Config.MONSTERS[0].hp);
+      if (!Number.isFinite(m.maxHp) || m.maxHp <= 0) m.maxHp = Config.MONSTERS[0].hp;
+      if (!Number.isFinite(m.scale) || m.scale <= 0) m.scale = 1;
+    }
+    for (let i = 0; i < this.survivors.length; i++) {
+      const s = this.survivors[i];
+      if (!s) continue;
+      if (!Number.isFinite(s.x)) s.x = Config.CENTER_X;
+      if (!Number.isFinite(s.y)) s.y = Config.CENTER_Y;
+      if (!Number.isFinite(s.vx)) s.vx = 0;
+      if (!Number.isFinite(s.vy)) s.vy = 0;
+      if (!Number.isFinite(s.aimAngle)) s.aimAngle = 0;
+      if (!Number.isFinite(s.facingSmooth)) s.facingSmooth = s.facing || 1;
+      if (!Number.isFinite(s.speedNorm)) s.speedNorm = 0;
+      if (!Number.isFinite(s.hp)) s.hp = s.alive ? Math.max(1, s.maxHp || 100) : 0;
+      if (!Number.isFinite(s.maxHp) || s.maxHp <= 0) s.maxHp = 100;
+    }
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (
+        !p ||
+        !Number.isFinite(p.x) ||
+        !Number.isFinite(p.y) ||
+        !Number.isFinite(p.tx) ||
+        !Number.isFinite(p.ty)
+      ) {
+        this.projectiles.splice(i, 1);
+      }
+    }
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const w = this.shockwaves[i];
+      if (!w || !Number.isFinite(w.x) || !Number.isFinite(w.y) || !Number.isFinite(w.r)) {
+        this.shockwaves.splice(i, 1);
+      } else if (w.r < 0.5) {
+        w.r = 0.5;
+      }
+    }
+    for (let i = this.zombies.length - 1; i >= 0; i--) {
+      const z = this.zombies[i];
+      if (!z || !Number.isFinite(z.x) || !Number.isFinite(z.y)) {
+        this.zombies.splice(i, 1);
+      }
+    }
+  }
+
+  private stepSimulation(dt: number): void {
     this.time += dt;
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 26);
     this.shakeDirX *= Math.exp(-14 * dt);
@@ -3651,6 +3746,24 @@ export class GameEngine implements WorldView {
     if (this.phaseTimer <= 0) {
       this.supplyDropSpawnedThisPhase = false;
       if (this.phase === 'PREP') {
+        // Ensure any survivor who hasn't claimed a room by Prep end is safely assigned an unclaimed room
+        for (let si = 0; si < this.survivors.length; si++) {
+          const sv = this.survivors[si];
+          if (!sv.alive || sv.roomId !== null) continue;
+          const targetRm =
+            (sv.claimRoomId !== null &&
+            this.rooms[sv.claimRoomId] &&
+            this.rooms[sv.claimRoomId].ownerId === null
+              ? this.rooms[sv.claimRoomId]
+              : this.rooms.find((rm) => rm.ownerId === null)) ?? null;
+          if (targetRm) {
+            this.claimRoomForSurvivor(sv, targetRm);
+            sv.x = targetRm.bed.x;
+            sv.y = targetRm.bed.y;
+            sv.path = [];
+            sv.claimRoomId = null;
+          }
+        }
         this.phase = 'NIGHT';
         this.phaseTimer = Config.NIGHT_TIME;
         this.nightCount += 1;
@@ -3658,7 +3771,7 @@ export class GameEngine implements WorldView {
         this.extractionWarnSent = false;
         this.audio.setPhaseAtmosphere('NIGHT', true);
         this.audio.play('night');
-        this.shake = 9.2; // ~0.35s dramatic rumble
+        this.shake = 7.5;
         this.nightfallAlert = {
           title: 'NIGHT FALLS',
           subtitle: 'MONSTER RELEASED',
@@ -5503,8 +5616,20 @@ export class GameEngine implements WorldView {
       }
     }
 
-    // Anti-Stuck Watchdog for Monster
-    if (mag > 0.1) {
+    if (this.monsterKnockbackAccum > 0) {
+      this.monsterKnockbackAccum = Math.max(0, this.monsterKnockbackAccum - dt * 32);
+    }
+
+    // Anti-Stuck Watchdog for Monster (never snap backward when attacking or pressing against a door)
+    let nearClosedDoor = false;
+    for (let ri = 0; ri < this.rooms.length; ri++) {
+      const rm = this.rooms[ri];
+      if (!rm.doorBroken && Math.hypot(rm.door.x - m.x, rm.door.y - m.y) <= 74) {
+        nearClosedDoor = true;
+        break;
+      }
+    }
+    if (mag > 0.1 && !nearClosedDoor && m.atkAnimT <= 0 && m.atkCd <= 0) {
       m.stuckTimer += dt;
       if (m.stuckTimer >= 0.4) {
         if (
@@ -5640,7 +5765,7 @@ export class GameEngine implements WorldView {
       }
 
       // 3. Survivor-vs-Survivor PvP continuous collision (zero allocations; closed doors still protect targets)
-      if (isSurvivorShot && !this.crateTargetedProjectiles.has(p)) {
+      if (isSurvivorShot && this.pvpTargetedProjectiles.has(p) && !this.crateTargetedProjectiles.has(p)) {
         let hitSurv: Survivor | null = null;
         let hitSurvDistSq = Infinity;
         for (let si = 0; si < this.survivors.length; si++) {
@@ -5773,9 +5898,9 @@ export class GameEngine implements WorldView {
     }
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const w = this.shockwaves[i];
-      w.r += (w.maxR - w.r) * 7 * dt + 65 * dt;
+      w.r = Math.max(0.5, w.r + (w.maxR - w.r) * 7 * dt + 65 * dt);
       w.a -= 1.8 * dt;
-      if (w.a <= 0) this.shockwaves.splice(i, 1);
+      if (w.a <= 0 || !Number.isFinite(w.r)) this.shockwaves.splice(i, 1);
     }
     for (let i = this.slashArcs.length - 1; i >= 0; i--) {
       this.slashArcs[i].life -= dt;
