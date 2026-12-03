@@ -1,26 +1,28 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  CONTRACT_RARITIES,
-  CURSED_CONTRACTS,
-  isContractUnlocked,
-  type CursedContract,
-} from '../game/cursedContracts';
-import {
   BLOOD_OFFERINGS,
-  LOADOUT_CATALOG,
-  NIGHTMARE_COSMETIC_MILESTONES,
-  VICTORY_VAULT_ITEMS,
-  getLoadoutItemById,
-  getNightmareProgress,
+  ROOM_UPGRADE_MAX_LEVEL,
+  getBlackMarketGearById,
   getWinStreakBounty,
-  type CosmeticCategory,
-  type LoadoutItemDef,
 } from '../game/metaProgression';
 import type { Role } from '../game/types';
-import { accountStorageService, type PlayerProfile } from '../services/accountStorage';
+import {
+  accountStorageService,
+  getXpForNextLevel,
+  type PlayerProfile,
+} from '../services/accountStorage';
 import { ShieldIcon, SkullIcon } from './Icons';
+import {
+  BloodKeyCratesTab,
+  EmeraldGeomIcon,
+  KeyGeomIcon,
+  MenuBlackMarketTab,
+  ShardGeomIcon,
+  SoulShardUpgradesTab,
+} from './MainMenuShopTabs';
+import { MonsterMenuTheme } from '../monster/MonsterMenuTheme';
 
-type HubTab = 'play' | 'inventory' | 'vault';
+type HubTab = 'play' | 'crates' | 'upgrades' | 'market';
 
 interface RoleToggleProps {
   selectedRole: Role;
@@ -64,13 +66,6 @@ export function RoleToggle({ selectedRole, onSelectRole }: RoleToggleProps) {
   );
 }
 
-const COSMETIC_CATEGORY_LABELS: Record<CosmeticCategory, string> = {
-  doorSkin: 'Door Skin',
-  bloodBaitTrail: 'Blood Bait Trail',
-  monsterAura: 'Monster Aura',
-  prestigeTag: 'Prestige Tag',
-};
-
 interface TitleScreenProps {
   selectedRole: Role;
   onSelectRole: (role: Role) => void;
@@ -83,22 +78,24 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
   );
   const [activeTab, setActiveTab] = useState<HubTab>('play');
   const [mapNotice, setMapNotice] = useState<string | null>(null);
-  const [hubNotice, setHubNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setProfile(accountStorageService.getProfile());
   }, []);
 
-  const nightmare = getNightmareProgress(profile.nightmareXp);
-  const nightmarePct = Math.round(nightmare.progress01 * 100);
+  const xpRequired = getXpForNextLevel(profile.level);
+  const xpPct = Math.min(100, Math.round((profile.xp / Math.max(1, xpRequired)) * 100));
   const offeringActive = profile.pendingBloodOffering === 'cursed_reroll_plus';
   const offeringCost = BLOOD_OFFERINGS.cursed_reroll_plus.bloodKeyCost;
   const canToggleOffering = offeringActive || profile.bloodKeys >= offeringCost;
   const bounty = getWinStreakBounty(profile.winStreak);
 
-  const equippedRoleItemId =
-    selectedRole === 'survivor' ? profile.equippedSurvivorPerk : profile.equippedMonsterRelic;
-  const equippedRoleItem = equippedRoleItemId ? getLoadoutItemById(equippedRoleItemId) : null;
+  const equippedWeapon = profile.equippedGear.weapon
+    ? getBlackMarketGearById(profile.equippedGear.weapon)
+    : null;
+  const equippedWearable = profile.equippedGear.wearable
+    ? getBlackMarketGearById(profile.equippedGear.wearable)
+    : null;
 
   const handleToggleBloodOffering = useCallback(() => {
     const current = accountStorageService.getProfile();
@@ -118,163 +115,75 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
     }
   }, [offeringCost]);
 
-  const handleUnlockContract = useCallback((contract: CursedContract) => {
-    const current = accountStorageService.getProfile();
-    if (isContractUnlocked(contract, current.unlockedContractIds)) return;
-
-    if (contract.id === 'pact_of_the_abyss') {
-      const res = accountStorageService.unlockVictoryVaultItem('vault_pact_of_the_abyss');
-      if (res.ok) {
-        setProfile(res.profile);
-        setHubNotice(`${contract.name} unlocked.`);
-      } else {
-        setHubNotice(res.error);
-      }
-      return;
-    }
-
-    const currency = contract.unlockCurrency ?? 'soulShards';
-    const cost = contract.unlockCost ?? 0;
-
-    if (currency === 'bloodKeys') {
-      if (current.bloodKeys < cost) {
-        setHubNotice('Not enough Blood Keys.');
-        return;
-      }
-      const next = accountStorageService.saveProfile({
-        ...current,
-        bloodKeys: current.bloodKeys - cost,
-        unlockedContractIds: [...current.unlockedContractIds, contract.id],
-      });
-      setProfile(next);
-      setHubNotice(`${contract.name} unlocked.`);
-      return;
-    }
-
-    if (current.soulShards < cost) {
-      setHubNotice('Not enough Soul Shards.');
-      return;
-    }
-    const next = accountStorageService.saveProfile({
-      ...current,
-      soulShards: current.soulShards - cost,
-      unlockedContractIds: [...current.unlockedContractIds, contract.id],
-    });
-    setProfile(next);
-    setHubNotice(`${contract.name} unlocked.`);
-  }, []);
-
-  const handleLoadoutAction = useCallback((item: LoadoutItemDef, unlocked: boolean, equipped: boolean) => {
-    if (!unlocked) {
-      const res = accountStorageService.unlockLoadoutItem(item.id);
-      if (!res.ok) {
-        setHubNotice(res.error);
-        return;
-      }
-      const equippedRes = accountStorageService.equipLoadoutItem(item.id);
-      setProfile(equippedRes.ok ? equippedRes.profile : res.profile);
-      setHubNotice(`${item.name} unlocked and equipped.`);
-      return;
-    }
-
-    if (equipped) {
-      const res =
-        item.slot === 'survivorPerk'
-          ? accountStorageService.equipSurvivorPerk(null)
-          : accountStorageService.equipMonsterRelic(null);
-      if (res.ok) {
-        setProfile(res.profile);
-        setHubNotice(`${item.name} unequipped.`);
-      }
-      return;
-    }
-
-    const res = accountStorageService.equipLoadoutItem(item.id);
-    if (res.ok) {
-      setProfile(res.profile);
-      setHubNotice(`${item.name} equipped.`);
-    } else {
-      setHubNotice(res.error);
-    }
-  }, []);
-
-  const handleEquipCosmetic = useCallback(
-    (category: CosmeticCategory, cosmeticId: string, currentlyEquipped: boolean) => {
-      const res = accountStorageService.equipCosmetic(
-        category,
-        currentlyEquipped ? null : cosmeticId,
-      );
-      if (res.ok) {
-        setProfile(res.profile);
-      } else {
-        setHubNotice(res.error);
-      }
-    },
-    [],
-  );
-
-  const handleUnlockPrestigeTag = useCallback((vaultItemId: string, targetId: string) => {
-    const res = accountStorageService.unlockVictoryVaultItem(vaultItemId);
-    if (!res.ok) {
-      setHubNotice(res.error);
-      return;
-    }
-    const equippedRes = accountStorageService.equipCosmetic('prestigeTag', targetId);
-    setProfile(equippedRes.ok ? equippedRes.profile : res.profile);
-    setHubNotice('Prestige tag unlocked and equipped.');
-  }, []);
-
-  const prestigeItems = VICTORY_VAULT_ITEMS.filter((item) => item.kind === 'prestige_tag');
+  if (selectedRole === 'monster') {
+    return (
+      <MonsterMenuTheme
+        profile={profile}
+        onProfileChange={setProfile}
+        selectedRole={selectedRole}
+        onSelectRole={onSelectRole}
+        onPlay={onPlay}
+      />
+    );
+  }
 
   return (
-    <div className="absolute inset-0 z-30 flex flex-col overflow-hidden bg-[#060910]/94 text-slate-100">
-      {/* Persistent Top Profile Header */}
+    <div className="absolute inset-0 z-30 flex flex-col overflow-hidden bg-[#060910]/96 text-slate-100">
+      {/* Persistent Top Profile & 3-Currency Header */}
       <header
         data-testid="title-meta-strip"
         className="shrink-0 w-full px-3.5 py-2.5 bg-[#090f1d] border-b border-white/10"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0 flex items-center gap-2">
-            <span className="truncate max-w-[105px] text-xs font-extrabold tracking-wide text-white">
+          <div className="min-w-0 flex items-center gap-1.5">
+            <span className="truncate max-w-[92px] text-xs font-extrabold tracking-wide text-white">
               {profile.callsign}
             </span>
-            <span className="text-[11px] font-bold text-slate-400 shrink-0 tabular-nums">
-              · LV.{nightmare.level}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0 text-[11px] font-bold tabular-nums">
-            <span title="Soul Shards" className="text-amber-300 whitespace-nowrap">
-              <span className="text-[10px] text-amber-400/80 mr-1">Shards</span>
-              {profile.soulShards}
-            </span>
-            <span title="Blood Keys" className="text-rose-300 whitespace-nowrap">
-              <span className="text-[10px] text-rose-400/80 mr-1">Keys</span>
-              {profile.bloodKeys}
+            <span className="text-[11px] font-bold text-sky-300 shrink-0 tabular-nums whitespace-nowrap">
+              · LV.{profile.level}
             </span>
             {profile.winStreak > 0 && (
-              <span className="text-orange-300 whitespace-nowrap flex items-center gap-1">
-                <span>🔥 {profile.winStreak}</span>
-                {bounty.isBountyActive && (
-                  <span className="px-1 py-0.5 rounded bg-rose-600 text-[9px] font-black text-white">
-                    BOUNTY
-                  </span>
-                )}
+              <span className="text-[10px] font-extrabold text-orange-300 shrink-0 tabular-nums whitespace-nowrap">
+                · {profile.winStreak}W{bounty.isBountyActive ? ' BOUNTY' : ''}
               </span>
             )}
           </div>
+
+          <div className="flex items-center gap-2.5 shrink-0 text-[11px] font-extrabold tabular-nums">
+            <span
+              title="Soul Shards"
+              className="inline-flex items-center gap-1 text-amber-300 whitespace-nowrap"
+            >
+              <ShardGeomIcon className="w-3.5 h-3.5" />
+              {profile.soulShards}
+            </span>
+            <span
+              title="Blood Keys"
+              className="inline-flex items-center gap-1 text-rose-300 whitespace-nowrap"
+            >
+              <KeyGeomIcon className="w-3.5 h-3.5" />
+              {profile.bloodKeys}
+            </span>
+            <span
+              title="Emeralds"
+              className="inline-flex items-center gap-1 text-emerald-300 whitespace-nowrap"
+            >
+              <EmeraldGeomIcon className="w-3.5 h-3.5" />
+              {profile.emeralds}
+            </span>
+          </div>
         </div>
 
-        {/* Compact Nightmare XP Progress Bar */}
+        {/* Account Level XP Bar (governs Room Upgrade level caps) */}
         <div className="mt-1.5 flex items-center gap-2">
           <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
             <div
-              className="h-full bg-rose-500 transition-[width] duration-200"
-              style={{ width: `${Math.max(4, nightmarePct)}%` }}
+              className="h-full bg-sky-400 transition-[width] duration-200"
+              style={{ width: `${Math.max(4, xpPct)}%` }}
             />
           </div>
           <span className="text-[10px] font-mono-num text-slate-400 shrink-0 whitespace-nowrap">
-            {nightmare.currentLevelXp}/{nightmare.xpForNextLevel} XP
+            {profile.xp}/{xpRequired} XP
           </span>
         </div>
       </header>
@@ -283,14 +192,13 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
       <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3">
         {activeTab === 'play' && (
           <div className="flex flex-col gap-3 min-h-full justify-between">
-            {/* Compact Title & Map Selector */}
             <div className="flex flex-col gap-3">
               <div className="text-center pt-0.5">
                 <h1 className="font-display text-3xl font-bold tracking-[0.09em] text-white leading-none">
                   YOU&apos;RE <span className="text-[#ff2a55]">NOT</span> ALONE
                 </h1>
                 <p className="mt-1 text-[11px] font-medium text-slate-400">
-                  Fortify by night · Loot the woods · Survive until dawn
+                  Fortify by night · Extract Emeralds on victory
                 </p>
               </div>
 
@@ -330,9 +238,7 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
                         Abandoned Asylum
                       </div>
                     </div>
-                    <div className="mt-1.5 text-[10px] text-slate-500">
-                      Locked Sector
-                    </div>
+                    <div className="mt-1.5 text-[10px] text-slate-500">Locked Sector</div>
                   </button>
                 </div>
 
@@ -340,31 +246,42 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
                   <p className="text-[11px] text-amber-300 font-medium">{mapNotice}</p>
                 )}
               </section>
+
+              {/* Quick Loadout & Starting Room Summary */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('upgrades')}
+                  className="flex flex-col text-left p-2.5 rounded-xl bg-[#0c1324] border border-white/10 hover:border-amber-400/45 cursor-pointer active:scale-[0.98] transition-transform"
+                >
+                  <span className="text-[10px] font-bold text-amber-300">Room Start</span>
+                  <span className="mt-0.5 text-[11px] font-extrabold text-white tabular-nums truncate">
+                    Bed Lv.{profile.roomUpgrades.bed} · Door Lv.{profile.roomUpgrades.door}
+                  </span>
+                  <span className="mt-0.5 text-[10px] text-slate-400">
+                    Max Lv.{ROOM_UPGRADE_MAX_LEVEL} in Upgrades
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('market')}
+                  className="flex flex-col text-left p-2.5 rounded-xl bg-[#0c1324] border border-white/10 hover:border-emerald-400/45 cursor-pointer active:scale-[0.98] transition-transform"
+                >
+                  <span className="text-[10px] font-bold text-emerald-300">2-Slot Gear</span>
+                  <span className="mt-0.5 text-[11px] font-extrabold text-white truncate">
+                    {equippedWeapon ? equippedWeapon.name : 'No Weapon'}
+                  </span>
+                  <span className="mt-0.5 text-[10px] text-slate-400 truncate">
+                    {equippedWearable ? equippedWearable.name : 'No Wearable'}
+                  </span>
+                </button>
+              </div>
             </div>
 
             {/* Match Controls */}
             <div className="flex flex-col gap-2.5 pt-1">
               <RoleToggle selectedRole={selectedRole} onSelectRole={onSelectRole} />
-
-              {/* 1-Line Equipped Perk/Relic Readout */}
-              <button
-                type="button"
-                onClick={() => {
-                  setHubNotice(null);
-                  setActiveTab('inventory');
-                }}
-                className="w-full flex items-center justify-between gap-2 px-3 min-h-[44px] py-2 rounded-xl bg-[#0d1424] border border-white/10 hover:border-white/25 text-left cursor-pointer active:scale-[0.99] transition-transform"
-              >
-                <span className="truncate text-[11px] font-semibold text-slate-300">
-                  {selectedRole === 'survivor' ? 'Equipped Perk: ' : 'Equipped Relic: '}
-                  <span className={equippedRoleItem ? 'text-white font-bold' : 'text-slate-500'}>
-                    {equippedRoleItem ? equippedRoleItem.name : 'None'}
-                  </span>
-                </span>
-                <span className="text-[11px] font-bold text-sky-400 shrink-0 whitespace-nowrap">
-                  Change
-                </span>
-              </button>
 
               {/* Blood Offering Toggle */}
               <button
@@ -414,336 +331,30 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
           </div>
         )}
 
-        {activeTab === 'inventory' && (
-          <div className="flex flex-col gap-4 pb-2">
-            {hubNotice && (
-              <div className="px-3 py-2 rounded-lg bg-[#0f172a] border border-white/15 text-[11px] font-semibold text-amber-300 flex items-center justify-between gap-2">
-                <span className="truncate">{hubNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setHubNotice(null)}
-                  className="text-slate-400 hover:text-white text-xs font-bold shrink-0 cursor-pointer"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
-
-            {/* 1-Slot Loadout */}
-            <section className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-extrabold tracking-wide text-white">
-                  1-Slot Loadout
-                </h2>
-                <span className="text-[11px] text-slate-400">1 Survivor Perk · 1 Monster Relic</span>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                {LOADOUT_CATALOG.map((item) => {
-                  const unlocked = profile.unlockedLoadoutIds.includes(item.id);
-                  const equipped =
-                    item.slot === 'survivorPerk'
-                      ? profile.equippedSurvivorPerk === item.id
-                      : profile.equippedMonsterRelic === item.id;
-                  const canAfford = profile.soulShards >= item.shardCost;
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0d1424] border border-white/10"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[10px] font-bold text-slate-400">
-                          {item.role === 'survivor' ? 'Survivor Perk' : 'Monster Relic'}
-                        </div>
-                        <div className="text-xs font-extrabold text-white truncate">
-                          {item.name}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-slate-400 leading-snug">
-                          {item.summary}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={!unlocked && !canAfford}
-                        onClick={() => handleLoadoutAction(item, unlocked, equipped)}
-                        className={`shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap transition-transform active:scale-95 ${
-                          equipped
-                            ? 'bg-emerald-600 text-white cursor-pointer'
-                            : unlocked
-                              ? 'bg-sky-600 hover:bg-sky-500 text-white cursor-pointer'
-                              : canAfford
-                                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
-                                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                        }`}
-                      >
-                        {equipped
-                          ? 'EQUIPPED'
-                          : unlocked
-                            ? 'EQUIP'
-                            : `UNLOCK · ${item.shardCost}`}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* Cursed Contracts Deck */}
-            <section className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-extrabold tracking-wide text-white">
-                  Cursed Contracts Deck
-                </h2>
-                <span className="text-[11px] text-slate-400 tabular-nums">
-                  {CURSED_CONTRACTS.filter((c) => isContractUnlocked(c, profile.unlockedContractIds)).length}
-                  /{CURSED_CONTRACTS.length} Owned
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                {CURSED_CONTRACTS.map((contract) => {
-                  const rarity = CONTRACT_RARITIES[contract.rarity];
-                  const owned = isContractUnlocked(contract, profile.unlockedContractIds);
-                  const cost = contract.unlockCost ?? 0;
-                  const isKeys = contract.unlockCurrency === 'bloodKeys';
-                  const canAfford = isKeys
-                    ? profile.bloodKeys >= cost
-                    : profile.soulShards >= cost;
-
-                  return (
-                    <div
-                      key={contract.id}
-                      style={{ borderColor: owned ? `${rarity.accentColor}88` : 'rgba(255,255,255,0.1)' }}
-                      className="flex flex-col justify-between p-2.5 rounded-xl bg-[#0d1424] border"
-                    >
-                      <div>
-                        <div
-                          style={{ color: rarity.accentColor }}
-                          className="text-[10px] font-extrabold tracking-wide"
-                        >
-                          {rarity.label}
-                        </div>
-                        <div className="mt-0.5 text-xs font-extrabold text-white leading-tight">
-                          {contract.name}
-                        </div>
-                        <div className="mt-1.5 flex flex-col gap-0.5 text-[10px] leading-snug">
-                          <span className="text-emerald-400 font-semibold">+ {contract.boonText}</span>
-                          <span className="text-rose-400 font-semibold">- {contract.curseText}</span>
-                        </div>
-                      </div>
-
-                      <div className="mt-2 pt-1.5 border-t border-white/10">
-                        {owned ? (
-                          <div className="text-[10px] font-extrabold text-emerald-300 tracking-wide">
-                            OWNED
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={!canAfford}
-                            onClick={() => handleUnlockContract(contract)}
-                            className={`w-full min-h-[36px] px-2 py-1 rounded-lg text-[10px] font-extrabold whitespace-nowrap transition-transform active:scale-95 ${
-                              canAfford
-                                ? isKeys
-                                  ? 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
-                                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
-                                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                            }`}
-                          >
-                            UNLOCK · {cost} {isKeys ? 'Keys' : 'Shards'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          </div>
+        {activeTab === 'crates' && (
+          <BloodKeyCratesTab profile={profile} onProfileChange={setProfile} />
         )}
 
-        {activeTab === 'vault' && (
-          <div className="flex flex-col gap-4 pb-2">
-            {hubNotice && (
-              <div className="px-3 py-2 rounded-lg bg-[#0f172a] border border-white/15 text-[11px] font-semibold text-amber-300 flex items-center justify-between gap-2">
-                <span className="truncate">{hubNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setHubNotice(null)}
-                  className="text-slate-400 hover:text-white text-xs font-bold shrink-0 cursor-pointer"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
+        {activeTab === 'upgrades' && (
+          <SoulShardUpgradesTab profile={profile} onProfileChange={setProfile} />
+        )}
 
-            {/* Nightmare Level Overview */}
-            <section className="p-3 rounded-xl bg-[#0d1424] border border-white/10">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-[11px] text-slate-400 font-medium">Nightmare Progression</div>
-                  <div className="text-base font-extrabold text-white tabular-nums">
-                    Level {nightmare.level}
-                  </div>
-                </div>
-                <div className="text-right tabular-nums">
-                  <div className="text-xs font-bold text-rose-300">{nightmare.totalXp} Total XP</div>
-                  <div className="text-[10px] text-slate-400">
-                    {nightmare.xpForNextLevel - nightmare.currentLevelXp} XP to LV.{nightmare.level + 1}
-                  </div>
-                </div>
-              </div>
-              <div className="mt-2 h-2 rounded-full bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-rose-500 transition-[width] duration-200"
-                  style={{ width: `${Math.max(4, nightmarePct)}%` }}
-                />
-              </div>
-            </section>
-
-            {/* Nightmare XP Cosmetic Milestones */}
-            <section className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-extrabold tracking-wide text-white">
-                  Nightmare Milestones
-                </h2>
-                <span className="text-[11px] text-slate-400">Door · Trails · Auras</span>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                {NIGHTMARE_COSMETIC_MILESTONES.map((item) => {
-                  const unlocked =
-                    profile.unlockedCosmeticIds.includes(item.id) ||
-                    nightmare.level >= item.unlockLevel;
-                  const equipped = profile.equippedCosmetics[item.category] === item.id;
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0d1424] border border-white/10"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <span
-                          style={{ backgroundColor: item.accentColor }}
-                          className="w-3 h-8 rounded shrink-0"
-                          aria-hidden="true"
-                        />
-                        <div className="min-w-0">
-                          <div className="text-[10px] font-bold text-slate-400">
-                            {COSMETIC_CATEGORY_LABELS[item.category]} · LV.{item.unlockLevel}
-                          </div>
-                          <div className="text-xs font-extrabold text-white truncate">
-                            {item.name}
-                          </div>
-                          <div className="text-[10px] text-slate-400 truncate">
-                            {item.description}
-                          </div>
-                        </div>
-                      </div>
-
-                      {unlocked ? (
-                        <button
-                          type="button"
-                          onClick={() => handleEquipCosmetic(item.category, item.id, equipped)}
-                          className={`shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap cursor-pointer transition-transform active:scale-95 ${
-                            equipped
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-sky-600 hover:bg-sky-500 text-white'
-                          }`}
-                        >
-                          {equipped ? 'EQUIPPED' : 'EQUIP'}
-                        </button>
-                      ) : (
-                        <span className="shrink-0 text-[10px] font-bold text-slate-500 whitespace-nowrap">
-                          LV.{item.unlockLevel}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* Victory Vault Prestige Tags */}
-            <section className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-extrabold tracking-wide text-white">
-                  Victory Vault Tags
-                </h2>
-                <span className="text-[11px] text-rose-300 tabular-nums">
-                  {profile.bloodKeys} Keys
-                </span>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                {prestigeItems.map((item) => {
-                  const unlocked = profile.unlockedCosmeticIds.includes(item.targetId);
-                  const equipped = profile.equippedCosmetics.prestigeTag === item.targetId;
-                  const canAfford = profile.bloodKeys >= item.bloodKeyCost;
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0d1424] border border-white/10"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div style={{ color: item.accentColor }} className="text-xs font-extrabold">
-                          {item.name}
-                        </div>
-                        <div className="text-[10px] text-slate-400 leading-snug">
-                          {item.description}
-                        </div>
-                      </div>
-
-                      {unlocked ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleEquipCosmetic('prestigeTag', item.targetId, equipped)
-                          }
-                          className={`shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap cursor-pointer transition-transform active:scale-95 ${
-                            equipped
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-sky-600 hover:bg-sky-500 text-white'
-                          }`}
-                        >
-                          {equipped ? 'EQUIPPED' : 'EQUIP'}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={!canAfford}
-                          onClick={() => handleUnlockPrestigeTag(item.id, item.targetId)}
-                          className={`shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap transition-transform active:scale-95 ${
-                            canAfford
-                              ? 'bg-rose-600 hover:bg-rose-500 text-white cursor-pointer'
-                              : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                          }`}
-                        >
-                          UNLOCK · {item.bloodKeyCost} Keys
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          </div>
+        {activeTab === 'market' && (
+          <MenuBlackMarketTab profile={profile} onProfileChange={setProfile} />
         )}
       </div>
 
-      {/* Fixed Bottom 3-Tab Navigation Bar */}
+      {/* Fixed Bottom 4-Tab Navigation Bar */}
       <nav
         aria-label="Main Menu Tabs"
-        className="shrink-0 grid grid-cols-3 border-t border-white/10 bg-[#080c16]"
+        className="shrink-0 grid grid-cols-4 border-t border-white/10 bg-[#080c16]"
       >
         {(
           [
-            { id: 'play', label: 'PLAY' },
-            { id: 'inventory', label: 'INVENTORY' },
-            { id: 'vault', label: 'VAULT' },
+            { id: 'play', label: 'PLAY', accent: 'bg-rose-500' },
+            { id: 'crates', label: 'CRATES', accent: 'bg-rose-500' },
+            { id: 'upgrades', label: 'UPGRADES', accent: 'bg-amber-400' },
+            { id: 'market', label: 'MARKET', accent: 'bg-emerald-400' },
           ] as const
         ).map((tab) => {
           const isActive = activeTab === tab.id;
@@ -751,12 +362,10 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
             <button
               key={tab.id}
               type="button"
-              onClick={() => {
-                setHubNotice(null);
-                setActiveTab(tab.id);
-              }}
+              data-testid={`menu-tab-${tab.id}`}
+              onClick={() => setActiveTab(tab.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`min-h-[52px] py-2.5 px-2 text-xs font-extrabold tracking-wider whitespace-nowrap transition-colors cursor-pointer relative ${
+              className={`min-h-[52px] py-2.5 px-1 text-[11px] font-extrabold tracking-wider whitespace-nowrap transition-colors cursor-pointer relative ${
                 isActive
                   ? 'text-white bg-[#101829]'
                   : 'text-slate-400 hover:text-slate-200 bg-transparent'
@@ -765,7 +374,7 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-0 left-4 right-4 h-0.5 bg-rose-500"
+                  className={`absolute top-0 left-3 right-3 h-0.5 ${tab.accent}`}
                 />
               )}
               <span>{tab.label}</span>

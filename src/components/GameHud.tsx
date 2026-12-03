@@ -35,12 +35,157 @@ import {
 } from './Icons';
 import { Minimap } from './Minimap';
 
+export type BlackMarketCurrency = 'cash' | 'emerald';
+
+export type InMatchBlackMarketItemId =
+  | 'bm_door_boost'
+  | 'bm_bed_boost'
+  | 'bm_turret_kit'
+  | 'bm_blood_cannon'
+  | 'bm_door_shield'
+  | 'bm_power_boost'
+  | 'bm_omega_frost'
+  | 'bm_aegis_defense';
+
+export interface InMatchBlackMarketLevelDef {
+  level: 1 | 2 | 3 | 4;
+  upgradeCost: number;
+  emeraldCap: number;
+  emeraldRate: number;
+  unlockSummary: string;
+}
+
+export interface InMatchBlackMarketItemDef {
+  id: InMatchBlackMarketItemId;
+  minLevel: 1 | 2 | 3 | 4;
+  name: string;
+  desc: string;
+  cashCost: number;
+  emeraldCost: number;
+  accent: string;
+}
+
+export interface InMatchBlackMarketState {
+  level: number; // 0 = Ruined, 1..4 = Active Market Level
+  emeraldsExchanged: number;
+}
+
+export const IN_MATCH_BM_LEVELS: readonly InMatchBlackMarketLevelDef[] = [
+  {
+    level: 1,
+    upgradeCost: 150,
+    emeraldCap: 1,
+    emeraldRate: 100,
+    unlockSummary: 'Cap 1 Emerald @ $100 · Basic room items',
+  },
+  {
+    level: 2,
+    upgradeCost: 500,
+    emeraldCap: 3,
+    emeraldRate: 150,
+    unlockSummary: 'Cap 3 Emeralds @ $150 · Blood Cannon',
+  },
+  {
+    level: 3,
+    upgradeCost: 1300,
+    emeraldCap: 6,
+    emeraldRate: 250,
+    unlockSummary: 'Cap 6 Emeralds @ $250 · Door Shield & Power Boost',
+  },
+  {
+    level: 4,
+    upgradeCost: 3000,
+    emeraldCap: 10,
+    emeraldRate: 400,
+    unlockSummary: 'Cap 10 Emeralds @ $400 · Top-tier room defenses',
+  },
+] as const;
+
+export const IN_MATCH_BM_ITEMS: readonly InMatchBlackMarketItemDef[] = [
+  {
+    id: 'bm_door_boost',
+    minLevel: 1,
+    name: 'Reinforce Door',
+    desc: '+1 Door Lv & restore full HP',
+    cashCost: 60,
+    emeraldCost: 1,
+    accent: '#38bdf8',
+  },
+  {
+    id: 'bm_bed_boost',
+    minLevel: 1,
+    name: 'Bed Boost',
+    desc: '+1 Bed Lv for faster cash',
+    cashCost: 70,
+    emeraldCost: 1,
+    accent: '#60a5fa',
+  },
+  {
+    id: 'bm_turret_kit',
+    minLevel: 1,
+    name: 'Auto-Turret Kit',
+    desc: 'Deploy or upgrade a room turret',
+    cashCost: 90,
+    emeraldCost: 1,
+    accent: '#34d399',
+  },
+  {
+    id: 'bm_blood_cannon',
+    minLevel: 2,
+    name: 'Blood Cannon',
+    desc: 'Omega Laser + Executioner 2.2x Crit',
+    cashCost: 1500,
+    emeraldCost: 4,
+    accent: '#f43f5e',
+  },
+  {
+    id: 'bm_door_shield',
+    minLevel: 3,
+    name: 'Emergency Door Shield',
+    desc: 'Full heal +600 Max Door HP & reset CD',
+    cashCost: 450,
+    emeraldCost: 2,
+    accent: '#22d3ee',
+  },
+  {
+    id: 'bm_power_boost',
+    minLevel: 3,
+    name: 'Room Power Boost',
+    desc: 'Deploy/upgrade Overclock & clear Cut',
+    cashCost: 550,
+    emeraldCost: 2,
+    accent: '#fbbf24',
+  },
+  {
+    id: 'bm_omega_frost',
+    minLevel: 4,
+    name: 'Omega Frost Spire',
+    desc: 'Max Lv.4 Absolute Zero Cryo Coil',
+    cashCost: 1800,
+    emeraldCost: 5,
+    accent: '#38bdf8',
+  },
+  {
+    id: 'bm_aegis_defense',
+    minLevel: 4,
+    name: 'Aegis Nano-Swarm',
+    desc: 'Max Lv.4 Repair Drone +1000 Door HP',
+    cashCost: 2200,
+    emeraldCost: 6,
+    accent: '#a78bfa',
+  },
+] as const;
+
 interface GameHudProps {
   hud: HudSnapshot;
   muted: boolean;
   scoutActive: boolean;
   banner: { text: string; tone: BannerTone } | null;
   eventFeed: { text: string; tone: EventFeedTone } | null;
+  blackMarketState: InMatchBlackMarketState;
+  onBlackMarketUpgrade: () => void;
+  onBlackMarketExchangeEmerald: () => void;
+  onBlackMarketBuyItem: (itemId: InMatchBlackMarketItemId, currency: BlackMarketCurrency) => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
   onDispatch: (cmd: GameCommand) => void;
@@ -142,6 +287,10 @@ export function GameHud({
   scoutActive,
   banner,
   eventFeed,
+  blackMarketState,
+  onBlackMarketUpgrade,
+  onBlackMarketExchangeEmerald,
+  onBlackMarketBuyItem,
   onToggleMute,
   onTogglePause,
   onDispatch,
@@ -185,6 +334,8 @@ export function GameHud({
             : `${hud.drawer.title}::${hud.drawer.layout ?? 'std'}`
     : null;
   const [sabotageTargetMode, setSabotageTargetMode] = useState<'bait' | 'powerCut' | null>(null);
+  const [bmDrawerTab, setBmDrawerTab] = useState<'market' | 'sabotage'>('market');
+  const [bmPayCurrency, setBmPayCurrency] = useState<BlackMarketCurrency>('cash');
   const prevTelegraphIdRef = useRef<string | null>(null);
   const prevSirenCountRef = useRef<number>(0);
 
@@ -195,6 +346,7 @@ export function GameHud({
 
   useEffect(() => {
     setSabotageTargetMode(null);
+    setBmDrawerTab('market');
   }, [drawerKey]);
 
   const telegraphId = hud.nightEventTelegraph?.id ?? null;
@@ -743,10 +895,74 @@ export function GameHud({
                   })}
                 </div>
               </div>
+            ) : hud.drawer.items.some((item) => item.id === 'repair-black-market') ? (
+              (() => {
+                const lv1Def = IN_MATCH_BM_LEVELS[0];
+                const canBuildLv1 = Boolean(surv && surv.cash >= lv1Def.upgradeCost);
+                return (
+                  <div data-testid="build-black-market-lv1" className="flex flex-col gap-2">
+                    <div className="px-2.5 py-2 rounded-lg bg-[#08151d] border border-emerald-500/35 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-extrabold text-white">
+                          Build Black Market Lv.1
+                        </div>
+                        <div className="text-[9.5px] text-slate-300 leading-snug">
+                          {lv1Def.unlockSummary}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        data-testid="drawer-action-repair-black-market"
+                        disabled={!canBuildLv1}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          e.preventDefault();
+                          if (isDrawerGuarded() || !canBuildLv1) return;
+                          onBlackMarketUpgrade();
+                          e.currentTarget.blur();
+                        }}
+                        className={`shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold font-mono-num whitespace-nowrap transition-transform active:scale-95 ${
+                          canBuildLv1
+                            ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        BUILD · ${lv1Def.upgradeCost}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1 text-center text-[9px] font-mono-num text-slate-400">
+                      {IN_MATCH_BM_LEVELS.map((tier) => (
+                        <div
+                          key={tier.level}
+                          className="rounded border border-white/10 bg-[#090f1d] px-1 py-1"
+                        >
+                          <div className="font-extrabold text-slate-200">LV.{tier.level}</div>
+                          <div>${tier.upgradeCost}</div>
+                          <div className="text-emerald-300">
+                            {tier.emeraldCap}E@${tier.emeraldRate}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()
             ) : hud.drawer.layout === 'blackMarket' && hud.drawer.blackMarket ? (
               (() => {
                 const bm = hud.drawer.blackMarket;
-                const sellItem = hud.drawer.items[0];
+                const currentLevel = Math.max(1, Math.min(4, blackMarketState.level || 1));
+                const levelDef = IN_MATCH_BM_LEVELS[currentLevel - 1];
+                const nextLevelDef = currentLevel < 4 ? IN_MATCH_BM_LEVELS[currentLevel] : null;
+                const canUpgradeMarket = Boolean(
+                  nextLevelDef && bm.cash >= nextLevelDef.upgradeCost,
+                );
+                const exchanged = blackMarketState.emeraldsExchanged;
+                const remainingCap = Math.max(0, levelDef.emeraldCap - exchanged);
+                const canExchange = remainingCap > 0 && bm.emeralds >= 1;
+
                 const canUseBait =
                   bm.baitCd <= 0 && bm.cash >= bm.baitCost && bm.rivals.length > 0;
                 const canUsePowerCut =
@@ -766,127 +982,305 @@ export function GameHud({
                     bm.sabotageUnlocked &&
                     bm.powerCutCd <= 0 &&
                     bm.rivals.length > 0);
-                return (
-                  <div data-testid="black-market-panel" className="flex flex-col gap-1.5">
-                    {!bm.sabotageUnlocked ? (
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {sellItem && (
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            data-testid="drawer-action-sell-emerald"
-                            disabled={!sellItem.enabled || !sellItem.command}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              if (isDrawerGuarded()) return;
-                              if (sellItem.command && sellItem.enabled) onDispatch(sellItem.command);
-                              e.currentTarget.blur();
-                            }}
-                            className={`flex flex-col justify-between gap-0.5 text-left px-2.5 py-2 rounded-lg border transition-transform min-h-[58px] ${
-                              sellItem.enabled && sellItem.command
-                                ? 'bg-[#07221b]/95 border-emerald-400/55 text-emerald-50 cursor-pointer active:scale-95 hover:border-emerald-300'
-                                : 'bg-slate-900/70 border-white/8 text-slate-400 opacity-50 cursor-not-allowed'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1 w-full">
-                              <span className="text-[11px] font-extrabold leading-tight truncate">
-                                {sellItem.title}
-                              </span>
-                              <span className="text-[10.5px] font-black font-mono-num text-emerald-400 shrink-0">
-                                {sellItem.costLabel}
-                              </span>
-                            </div>
-                            <span className="text-[9px] text-emerald-200/75 leading-tight">
-                              {sellItem.subtitle}
-                            </span>
-                          </button>
-                        )}
 
+                return (
+                  <div
+                    data-testid="black-market-panel"
+                    className="flex flex-col gap-2 max-h-[54vh] overflow-y-auto pr-0.5"
+                  >
+                    {/* Level Progression Header + Upgrade Button */}
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#091222] border border-white/12">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-extrabold text-white whitespace-nowrap">
+                            Market LV.{currentLevel}/4
+                          </span>
+                          <div className="flex items-center gap-0.5" aria-hidden="true">
+                            {[1, 2, 3, 4].map((pip) => (
+                              <span
+                                key={pip}
+                                className={`w-3 h-1.5 rounded-xs ${
+                                  pip <= currentLevel ? 'bg-emerald-400' : 'bg-slate-700'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        <div className="text-[9.5px] text-slate-400 truncate mt-0.5">
+                          {nextLevelDef
+                            ? `Next Lv.${nextLevelDef.level}: ${nextLevelDef.unlockSummary}`
+                            : 'Max Tier Unlocked · Top-tier room defenses'}
+                        </div>
+                      </div>
+
+                      {nextLevelDef ? (
                         <button
                           type="button"
                           tabIndex={-1}
-                          data-testid="blood-bait-orb-btn"
-                          disabled={!canUseBait && sabotageTargetMode !== 'bait'}
+                          data-testid="bm-upgrade-level-btn"
+                          disabled={!canUpgradeMarket}
                           onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
                             e.preventDefault();
-                            if (isDrawerGuarded()) return;
-                            if (!canUseBait && sabotageTargetMode !== 'bait') return;
-                            setSabotageTargetMode((prev) => (prev === 'bait' ? null : 'bait'));
+                            if (isDrawerGuarded() || !canUpgradeMarket) return;
+                            onBlackMarketUpgrade();
                             e.currentTarget.blur();
                           }}
-                          className={`flex flex-col justify-between gap-0.5 text-left px-2.5 py-2 rounded-lg border transition-transform min-h-[58px] ${
-                            sabotageTargetMode === 'bait'
-                              ? 'bg-rose-900/85 border-rose-300 text-white cursor-pointer active:scale-95 shadow-[0_0_16px_rgba(244,63,94,0.45)]'
-                              : canUseBait
-                                ? 'bg-[#2c0814]/95 border-rose-500/70 text-rose-50 cursor-pointer active:scale-95 hover:border-rose-400'
-                                : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
+                          className={`shrink-0 min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold font-mono-num whitespace-nowrap transition-transform active:scale-95 ${
+                            canUpgradeMarket
+                              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer'
+                              : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1 w-full">
-                            <span className="text-[11px] font-black tracking-wide leading-tight truncate text-rose-100">
-                              BLOOD BAIT ORB
-                            </span>
-                            <span
-                              className={`text-[10.5px] font-black font-mono-num shrink-0 ${
-                                bm.baitCd > 0
-                                  ? 'text-amber-300'
-                                  : bm.cash >= bm.baitCost
-                                    ? 'text-rose-300'
-                                    : 'text-slate-400'
-                              }`}
-                            >
-                              {bm.baitCd > 0 ? `${bm.baitCd}s` : `$${bm.baitCost}`}
-                            </span>
+                          LV.{nextLevelDef.level} · ${nextLevelDef.upgradeCost}
+                        </button>
+                      ) : (
+                        <span className="shrink-0 text-[10px] font-extrabold text-emerald-300 whitespace-nowrap">
+                          MAX LV.4
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Sub-Tab Switcher: MARKET | SABOTAGE */}
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#080d18] border border-white/10">
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        data-testid="bm-tab-market"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setBmDrawerTab('market');
+                          e.currentTarget.blur();
+                        }}
+                        className={`min-h-[32px] py-1 px-2 rounded-md text-[10.5px] font-extrabold tracking-wide whitespace-nowrap cursor-pointer ${
+                          bmDrawerTab === 'market'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        EXCHANGE &amp; SHOP
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        data-testid="bm-tab-sabotage"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setBmDrawerTab('sabotage');
+                          e.currentTarget.blur();
+                        }}
+                        className={`min-h-[32px] py-1 px-2 rounded-md text-[10.5px] font-extrabold tracking-wide whitespace-nowrap cursor-pointer ${
+                          bmDrawerTab === 'sabotage'
+                            ? 'bg-rose-600 text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        SABOTAGE TOOLS
+                      </button>
+                    </div>
+
+                    {bmDrawerTab === 'market' ? (
+                      <div className="flex flex-col gap-2">
+                        {/* Emerald Exchange Row (Tier Capped) */}
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          data-testid="drawer-action-sell-emerald"
+                          disabled={!canExchange}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            if (isDrawerGuarded() || !canExchange) return;
+                            onBlackMarketExchangeEmerald();
+                            e.currentTarget.blur();
+                          }}
+                          className={`flex items-center justify-between gap-2 text-left px-2.5 py-2 rounded-lg border transition-transform min-h-[44px] ${
+                            canExchange
+                              ? 'bg-[#07221b]/95 border-emerald-400/60 text-emerald-50 cursor-pointer active:scale-95 hover:border-emerald-300'
+                              : 'bg-slate-900/70 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-extrabold leading-tight">
+                              Exchange 1 Emerald → +${levelDef.emeraldRate}
+                            </div>
+                            <div className="text-[9.5px] text-emerald-200/80 font-mono-num">
+                              Match Cap: {exchanged}/{levelDef.emeraldCap} used · Inventory:{' '}
+                              {bm.emeralds}E
+                            </div>
                           </div>
-                          <span className="text-[9px] text-rose-200/80 leading-tight truncate">
-                            {bm.baitCd > 0
-                              ? baitIsActive
-                                ? `Active (${bm.baitActiveTimer}s) • Recharging`
-                                : `Cooldown ${bm.baitCd}s`
-                              : bm.rivals.length === 0
-                                ? 'No rival rooms alive'
-                                : sabotageTargetMode === 'bait'
-                                  ? 'Tap a rival room below'
-                                  : 'Lure Monster to rival room'}
+                          <span className="text-[10.5px] font-black font-mono-num text-emerald-300 shrink-0 whitespace-nowrap">
+                            {remainingCap <= 0
+                              ? 'CAP FULL'
+                              : bm.emeralds < 1
+                                ? 'NEED 1E'
+                                : `+$${levelDef.emeraldRate}`}
                           </span>
                         </button>
+
+                        {/* Dual-Currency Selector Toggle */}
+                        <div className="flex items-center justify-between gap-2 px-0.5">
+                          <span className="text-[10px] font-bold text-slate-300">
+                            Black Market Gear (Dual-Currency)
+                          </span>
+                          <div
+                            className="inline-flex items-center rounded-md bg-[#080d18] border border-white/12 p-0.5"
+                            role="group"
+                            aria-label="Purchase Currency"
+                          >
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              data-testid="bm-currency-cash"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setBmPayCurrency('cash');
+                                e.currentTarget.blur();
+                              }}
+                              className={`px-2 py-0.5 rounded text-[9.5px] font-extrabold whitespace-nowrap cursor-pointer ${
+                                bmPayCurrency === 'cash'
+                                  ? 'bg-sky-600 text-white'
+                                  : 'text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              CASH $
+                            </button>
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              data-testid="bm-currency-emerald"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setBmPayCurrency('emerald');
+                                e.currentTarget.blur();
+                              }}
+                              className={`px-2 py-0.5 rounded text-[9.5px] font-extrabold whitespace-nowrap cursor-pointer ${
+                                bmPayCurrency === 'emerald'
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              EMERALDS
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Tiered Black Market Items with Dual-Currency Buttons */}
+                        <div className="flex flex-col gap-1.5">
+                          {IN_MATCH_BM_ITEMS.map((item) => {
+                            const unlocked = currentLevel >= item.minLevel;
+                            const isDoorMax =
+                              item.id === 'bm_door_boost' &&
+                              Boolean(surv && surv.doorCost === null);
+                            const isBedMax =
+                              item.id === 'bm_bed_boost' &&
+                              Boolean(surv && surv.bedCost === null);
+                            const maxed = isDoorMax || isBedMax;
+                            const canCash = unlocked && !maxed && bm.cash >= item.cashCost;
+                            const canEmerald =
+                              unlocked && !maxed && bm.emeralds >= item.emeraldCost;
+
+                            return (
+                              <div
+                                key={item.id}
+                                style={{
+                                  borderColor: unlocked
+                                    ? `${item.accent}44`
+                                    : 'rgba(255,255,255,0.08)',
+                                }}
+                                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border ${
+                                  unlocked ? 'bg-[#0b1323]' : 'bg-[#080d17] opacity-65'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      style={{ color: unlocked ? item.accent : '#64748b' }}
+                                      className="text-[9px] font-extrabold whitespace-nowrap"
+                                    >
+                                      LV.{item.minLevel}
+                                    </span>
+                                    <span className="text-[11px] font-extrabold text-white truncate">
+                                      {item.name}
+                                    </span>
+                                  </div>
+                                  <div className="text-[9.5px] text-slate-400 leading-tight truncate">
+                                    {item.desc}
+                                  </div>
+                                </div>
+
+                                {!unlocked ? (
+                                  <span className="shrink-0 text-[9.5px] font-extrabold text-slate-500 whitespace-nowrap">
+                                    REQ LV.{item.minLevel}
+                                  </span>
+                                ) : maxed ? (
+                                  <span className="shrink-0 text-[9.5px] font-extrabold text-emerald-400 whitespace-nowrap">
+                                    MAX
+                                  </span>
+                                ) : (
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      tabIndex={-1}
+                                      data-testid={`bm-buy-${item.id}-cash`}
+                                      disabled={!canCash}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        e.preventDefault();
+                                        if (isDrawerGuarded() || !canCash) return;
+                                        onBlackMarketBuyItem(item.id, 'cash');
+                                        e.currentTarget.blur();
+                                      }}
+                                      className={`min-h-[34px] px-2 py-1 rounded-md text-[10px] font-extrabold font-mono-num whitespace-nowrap transition-transform active:scale-95 ${
+                                        canCash
+                                          ? bmPayCurrency === 'cash'
+                                            ? 'bg-sky-500 hover:bg-sky-400 text-slate-950 cursor-pointer ring-1 ring-sky-200/70'
+                                            : 'bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-400/40 cursor-pointer'
+                                          : 'bg-slate-900 text-slate-600 cursor-not-allowed'
+                                      }`}
+                                    >
+                                      ${item.cashCost}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      tabIndex={-1}
+                                      data-testid={`bm-buy-${item.id}-emerald`}
+                                      disabled={!canEmerald}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        e.preventDefault();
+                                        if (isDrawerGuarded() || !canEmerald) return;
+                                        onBlackMarketBuyItem(item.id, 'emerald');
+                                        e.currentTarget.blur();
+                                      }}
+                                      className={`min-h-[34px] px-2 py-1 rounded-md text-[10px] font-extrabold font-mono-num whitespace-nowrap transition-transform active:scale-95 ${
+                                        canEmerald
+                                          ? bmPayCurrency === 'emerald'
+                                            ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer ring-1 ring-emerald-200/70'
+                                            : 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-400/40 cursor-pointer'
+                                          : 'bg-slate-900 text-slate-600 cursor-not-allowed'
+                                      }`}
+                                    >
+                                      {item.emeraldCost}E
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     ) : (
-                      <>
-                        {sellItem && (
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            data-testid="drawer-action-sell-emerald"
-                            disabled={!sellItem.enabled || !sellItem.command}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              if (isDrawerGuarded()) return;
-                              if (sellItem.command && sellItem.enabled) onDispatch(sellItem.command);
-                              e.currentTarget.blur();
-                            }}
-                            className={`flex items-center justify-between gap-2 text-left px-2.5 py-1.5 rounded-lg border transition-transform min-h-[38px] ${
-                              sellItem.enabled && sellItem.command
-                                ? 'bg-[#07221b]/95 border-emerald-400/55 text-emerald-50 cursor-pointer active:scale-95 hover:border-emerald-300'
-                                : 'bg-slate-900/70 border-white/8 text-slate-400 opacity-50 cursor-not-allowed'
-                            }`}
-                          >
-                            <span className="text-[10.5px] font-extrabold truncate">
-                              {sellItem.title} • {sellItem.subtitle}
-                            </span>
-                            <span className="text-[10.5px] font-black font-mono-num text-emerald-400 shrink-0">
-                              {sellItem.costLabel}
-                            </span>
-                          </button>
-                        )}
-
-                        <div data-testid="sabotage-strip" className="grid grid-cols-3 gap-1.5">
+                      <div className="flex flex-col gap-1.5">
+                        {!bm.sabotageUnlocked ? (
                           <button
                             type="button"
                             tabIndex={-1}
@@ -901,7 +1295,7 @@ export function GameHud({
                               setSabotageTargetMode((prev) => (prev === 'bait' ? null : 'bait'));
                               e.currentTarget.blur();
                             }}
-                            className={`flex flex-col justify-between gap-0.5 text-left px-2 py-2 rounded-lg border transition-transform min-h-[56px] ${
+                            className={`flex flex-col justify-between gap-0.5 text-left px-2.5 py-2 rounded-lg border transition-transform min-h-[54px] ${
                               sabotageTargetMode === 'bait'
                                 ? 'bg-rose-900/85 border-rose-300 text-white cursor-pointer active:scale-95'
                                 : canUseBait
@@ -909,193 +1303,238 @@ export function GameHud({
                                   : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
                             }`}
                           >
-                            <span className="text-[9.5px] font-black tracking-wide leading-tight truncate text-rose-100">
-                              BLOOD BAIT
-                            </span>
-                            <span className="text-[10px] font-black font-mono-num text-rose-300">
-                              {bm.baitCd > 0 ? `${bm.baitCd}s` : `$${bm.baitCost}`}
-                            </span>
-                            <span className="text-[8px] text-rose-200/75 truncate">
-                              {baitIsActive ? `ON ${bm.baitActiveTimer}s` : 'Lure Boss'}
+                            <div className="flex items-center justify-between gap-1 w-full">
+                              <span className="text-[11px] font-black tracking-wide leading-tight truncate text-rose-100">
+                                BLOOD BAIT ORB
+                              </span>
+                              <span className="text-[10.5px] font-black font-mono-num shrink-0 text-rose-300">
+                                {bm.baitCd > 0 ? `${bm.baitCd}s` : `$${bm.baitCost}`}
+                              </span>
+                            </div>
+                            <span className="text-[9px] text-rose-200/80 leading-tight truncate">
+                              {bm.baitCd > 0
+                                ? baitIsActive
+                                  ? `Active (${bm.baitActiveTimer}s) • Recharging`
+                                  : `Cooldown ${bm.baitCd}s`
+                                : bm.rivals.length === 0
+                                  ? 'No rival rooms alive'
+                                  : sabotageTargetMode === 'bait'
+                                    ? 'Tap a rival room below'
+                                    : 'Lure Monster to rival room'}
                             </span>
                           </button>
+                        ) : (
+                          <div data-testid="sabotage-strip" className="grid grid-cols-3 gap-1.5">
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              data-testid="blood-bait-orb-btn"
+                              disabled={!canUseBait && sabotageTargetMode !== 'bait'}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                if (isDrawerGuarded()) return;
+                                if (!canUseBait && sabotageTargetMode !== 'bait') return;
+                                setSabotageTargetMode((prev) => (prev === 'bait' ? null : 'bait'));
+                                e.currentTarget.blur();
+                              }}
+                              className={`flex flex-col justify-between gap-0.5 text-left px-2 py-2 rounded-lg border transition-transform min-h-[56px] ${
+                                sabotageTargetMode === 'bait'
+                                  ? 'bg-rose-900/85 border-rose-300 text-white cursor-pointer active:scale-95'
+                                  : canUseBait
+                                    ? 'bg-[#2c0814]/95 border-rose-500/70 text-rose-50 cursor-pointer active:scale-95 hover:border-rose-400'
+                                    : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
+                              }`}
+                            >
+                              <span className="text-[9.5px] font-black tracking-wide leading-tight truncate text-rose-100">
+                                BLOOD BAIT
+                              </span>
+                              <span className="text-[10px] font-black font-mono-num text-rose-300">
+                                {bm.baitCd > 0 ? `${bm.baitCd}s` : `$${bm.baitCost}`}
+                              </span>
+                              <span className="text-[8px] text-rose-200/75 truncate">
+                                {baitIsActive ? `ON ${bm.baitActiveTimer}s` : 'Lure Boss'}
+                              </span>
+                            </button>
 
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            data-testid="sabotage-power-cut-btn"
-                            disabled={!canUsePowerCut && sabotageTargetMode !== 'powerCut'}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              if (isDrawerGuarded()) return;
-                              if (!canUsePowerCut && sabotageTargetMode !== 'powerCut') return;
-                              setSabotageTargetMode((prev) =>
-                                prev === 'powerCut' ? null : 'powerCut',
-                              );
-                              e.currentTarget.blur();
-                            }}
-                            className={`flex flex-col justify-between gap-0.5 text-left px-2 py-2 rounded-lg border transition-transform min-h-[56px] ${
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              data-testid="sabotage-power-cut-btn"
+                              disabled={!canUsePowerCut && sabotageTargetMode !== 'powerCut'}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                if (isDrawerGuarded()) return;
+                                if (!canUsePowerCut && sabotageTargetMode !== 'powerCut') return;
+                                setSabotageTargetMode((prev) =>
+                                  prev === 'powerCut' ? null : 'powerCut',
+                                );
+                                e.currentTarget.blur();
+                              }}
+                              className={`flex flex-col justify-between gap-0.5 text-left px-2 py-2 rounded-lg border transition-transform min-h-[56px] ${
+                                sabotageTargetMode === 'powerCut'
+                                  ? 'bg-cyan-900/85 border-cyan-300 text-white cursor-pointer active:scale-95'
+                                  : canUsePowerCut
+                                    ? 'bg-[#071f2e]/95 border-cyan-400/70 text-cyan-50 cursor-pointer active:scale-95 hover:border-cyan-300'
+                                    : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
+                              }`}
+                            >
+                              <span className="text-[9.5px] font-black tracking-wide leading-tight truncate text-cyan-100">
+                                POWER CUT
+                              </span>
+                              <span className="text-[10px] font-black font-mono-num text-cyan-300">
+                                {bm.powerCutCd > 0 ? `${bm.powerCutCd}s` : `$${bm.powerCutCost}`}
+                              </span>
+                              <span className="text-[8px] text-cyan-200/75 truncate">
+                                {bm.powerCutDur}s Disable
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              data-testid="sabotage-mimic-btn"
+                              disabled={!canUseMimic}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                if (isDrawerGuarded()) return;
+                                if (!canUseMimic) return;
+                                setSabotageTargetMode(null);
+                                onDispatch({ type: 'sabotageMimicCrate' });
+                                e.currentTarget.blur();
+                              }}
+                              className={`flex flex-col justify-between gap-0.5 text-left px-2 py-2 rounded-lg border transition-transform min-h-[56px] ${
+                                bm.mimicCrateActive
+                                  ? 'bg-amber-900/55 border-amber-400/75 text-amber-100 cursor-not-allowed'
+                                  : canUseMimic
+                                    ? 'bg-[#2a1905]/95 border-amber-400/75 text-amber-50 cursor-pointer active:scale-95 hover:border-amber-300'
+                                    : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
+                              }`}
+                            >
+                              <span className="text-[9.5px] font-black tracking-wide leading-tight truncate text-amber-100">
+                                MIMIC
+                              </span>
+                              <span className="text-[10px] font-black font-mono-num text-amber-300">
+                                {bm.mimicCrateActive
+                                  ? 'ARMED'
+                                  : bm.mimicCrateCd > 0
+                                    ? `${bm.mimicCrateCd}s`
+                                    : `${bm.mimicCrateCost}E`}
+                              </span>
+                              <span className="text-[8px] text-amber-200/75 truncate">
+                                2s Stun Trap
+                              </span>
+                            </button>
+                          </div>
+                        )}
+
+                        {showTargetPicker && (
+                          <div
+                            data-testid={
                               sabotageTargetMode === 'powerCut'
-                                ? 'bg-cyan-900/85 border-cyan-300 text-white cursor-pointer active:scale-95'
-                                : canUsePowerCut
-                                  ? 'bg-[#071f2e]/95 border-cyan-400/70 text-cyan-50 cursor-pointer active:scale-95 hover:border-cyan-300'
-                                  : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
-                            }`}
-                          >
-                            <span className="text-[9.5px] font-black tracking-wide leading-tight truncate text-cyan-100">
-                              POWER CUT
-                            </span>
-                            <span className="text-[10px] font-black font-mono-num text-cyan-300">
-                              {bm.powerCutCd > 0 ? `${bm.powerCutCd}s` : `$${bm.powerCutCost}`}
-                            </span>
-                            <span className="text-[8px] text-cyan-200/75 truncate">
-                              {bm.powerCutDur}s Disable
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            data-testid="sabotage-mimic-btn"
-                            disabled={!canUseMimic}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              if (isDrawerGuarded()) return;
-                              if (!canUseMimic) return;
-                              setSabotageTargetMode(null);
-                              onDispatch({ type: 'sabotageMimicCrate' });
-                              e.currentTarget.blur();
-                            }}
-                            className={`flex flex-col justify-between gap-0.5 text-left px-2 py-2 rounded-lg border transition-transform min-h-[56px] ${
-                              bm.mimicCrateActive
-                                ? 'bg-amber-900/55 border-amber-400/75 text-amber-100 cursor-not-allowed'
-                                : canUseMimic
-                                  ? 'bg-[#2a1905]/95 border-amber-400/75 text-amber-50 cursor-pointer active:scale-95 hover:border-amber-300'
-                                  : 'bg-slate-900/72 border-white/10 text-slate-400 opacity-60 cursor-not-allowed'
-                            }`}
-                          >
-                            <span className="text-[9.5px] font-black tracking-wide leading-tight truncate text-amber-100">
-                              MIMIC
-                            </span>
-                            <span className="text-[10px] font-black font-mono-num text-amber-300">
-                              {bm.mimicCrateActive
-                                ? 'ARMED'
-                                : bm.mimicCrateCd > 0
-                                  ? `${bm.mimicCrateCd}s`
-                                  : `${bm.mimicCrateCost}💎`}
-                            </span>
-                            <span className="text-[8px] text-amber-200/75 truncate">
-                              2s Stun Trap
-                            </span>
-                          </button>
-                        </div>
-                      </>
-                    )}
-
-                    {showTargetPicker && (
-                      <div
-                        data-testid={
-                          sabotageTargetMode === 'powerCut'
-                            ? 'power-cut-targets'
-                            : 'blood-bait-targets'
-                        }
-                        className={`flex flex-col gap-1 pt-1 border-t ${
-                          sabotageTargetMode === 'powerCut'
-                            ? 'border-cyan-500/35'
-                            : 'border-rose-500/30'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between px-0.5">
-                          <span
-                            className={`text-[9.5px] font-black tracking-wider uppercase ${
+                                ? 'power-cut-targets'
+                                : 'blood-bait-targets'
+                            }
+                            className={`flex flex-col gap-1 pt-1 border-t ${
                               sabotageTargetMode === 'powerCut'
-                                ? 'text-cyan-300'
-                                : 'text-rose-300'
+                                ? 'border-cyan-500/35'
+                                : 'border-rose-500/30'
                             }`}
                           >
-                            {sabotageTargetMode === 'powerCut'
-                              ? `Power Cut Target ($${bm.powerCutCost})`
-                              : `Blood Bait Target ($${bm.baitCost})`}
-                          </span>
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              setSabotageTargetMode(null);
-                              e.currentTarget.blur();
-                            }}
-                            className="text-[9.5px] font-bold text-slate-300 hover:text-white px-1.5 py-0.5 rounded bg-white/8 cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-1 gap-1.5">
-                          {bm.rivals.map((rival) => {
-                            const isCutMode = sabotageTargetMode === 'powerCut';
-                            const enabled = isCutMode ? canUsePowerCut : canUseBait;
-                            return (
+                            <div className="flex items-center justify-between px-0.5">
+                              <span
+                                className={`text-[9.5px] font-black tracking-wider uppercase ${
+                                  sabotageTargetMode === 'powerCut'
+                                    ? 'text-cyan-300'
+                                    : 'text-rose-300'
+                                }`}
+                              >
+                                {sabotageTargetMode === 'powerCut'
+                                  ? `Power Cut Target ($${bm.powerCutCost})`
+                                  : `Blood Bait Target ($${bm.baitCost})`}
+                              </span>
                               <button
-                                key={rival.roomId}
                                 type="button"
                                 tabIndex={-1}
-                                data-testid={
-                                  isCutMode
-                                    ? `power-cut-target-${rival.roomId}`
-                                    : `blood-bait-target-${rival.roomId}`
-                                }
-                                disabled={!enabled}
                                 onPointerDown={(e) => e.stopPropagation()}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   e.preventDefault();
-                                  if (isDrawerGuarded() || !enabled) return;
-                                  onDispatch(
-                                    isCutMode
-                                      ? { type: 'sabotagePowerCut', targetRoomId: rival.roomId }
-                                      : { type: 'throwBloodBait', targetRoomId: rival.roomId },
-                                  );
                                   setSabotageTargetMode(null);
                                   e.currentTarget.blur();
                                 }}
-                                className={`flex items-center justify-between gap-2 px-3 py-2 min-h-[42px] rounded-lg border text-left transition-transform ${
-                                  enabled
-                                    ? isCutMode
-                                      ? 'bg-[#092436]/95 border-cyan-500/60 text-cyan-50 hover:border-cyan-300 cursor-pointer active:scale-97'
-                                      : 'bg-[#380b19]/95 border-rose-500/60 text-rose-50 hover:border-rose-300 cursor-pointer active:scale-97'
-                                    : 'bg-slate-900/70 border-white/10 text-slate-400 opacity-50 cursor-not-allowed'
-                                }`}
+                                className="text-[9.5px] font-bold text-slate-300 hover:text-white px-1.5 py-0.5 rounded bg-white/8 cursor-pointer"
                               >
-                                <span className="text-[11px] font-extrabold truncate">
-                                  Target {rival.ownerName}&apos;s Room
-                                </span>
-                                <span
-                                  className={`text-[9.5px] font-bold font-mono-num shrink-0 ${
-                                    isCutMode ? 'text-cyan-200/90' : 'text-rose-200/90'
-                                  }`}
-                                >
-                                  {isCutMode
-                                    ? (rival.powerCutT ?? 0) > 0
-                                      ? `NO PWR ${rival.powerCutT}s`
-                                      : rival.doorBroken
-                                        ? 'BREACHED'
-                                        : `Door L${rival.doorLv}`
-                                    : rival.isBaited
-                                      ? 'BAITED'
-                                      : rival.doorBroken
-                                        ? 'BREACHED'
-                                        : `Door L${rival.doorLv}`}
-                                </span>
+                                Cancel
                               </button>
-                            );
-                          })}
-                        </div>
+                            </div>
+                            <div className="grid grid-cols-1 gap-1.5">
+                              {bm.rivals.map((rival) => {
+                                const isCutMode = sabotageTargetMode === 'powerCut';
+                                const enabled = isCutMode ? canUsePowerCut : canUseBait;
+                                return (
+                                  <button
+                                    key={rival.roomId}
+                                    type="button"
+                                    tabIndex={-1}
+                                    data-testid={
+                                      isCutMode
+                                        ? `power-cut-target-${rival.roomId}`
+                                        : `blood-bait-target-${rival.roomId}`
+                                    }
+                                    disabled={!enabled}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      e.preventDefault();
+                                      if (isDrawerGuarded() || !enabled) return;
+                                      onDispatch(
+                                        isCutMode
+                                          ? { type: 'sabotagePowerCut', targetRoomId: rival.roomId }
+                                          : { type: 'throwBloodBait', targetRoomId: rival.roomId },
+                                      );
+                                      setSabotageTargetMode(null);
+                                      e.currentTarget.blur();
+                                    }}
+                                    className={`flex items-center justify-between gap-2 px-3 py-2 min-h-[42px] rounded-lg border text-left transition-transform ${
+                                      enabled
+                                        ? isCutMode
+                                          ? 'bg-[#092436]/95 border-cyan-500/60 text-cyan-50 hover:border-cyan-300 cursor-pointer active:scale-97'
+                                          : 'bg-[#380b19]/95 border-rose-500/60 text-rose-50 hover:border-rose-300 cursor-pointer active:scale-97'
+                                        : 'bg-slate-900/70 border-white/10 text-slate-400 opacity-50 cursor-not-allowed'
+                                    }`}
+                                  >
+                                    <span className="text-[11px] font-extrabold truncate">
+                                      Target {rival.ownerName}&apos;s Room
+                                    </span>
+                                    <span
+                                      className={`text-[9.5px] font-bold font-mono-num shrink-0 ${
+                                        isCutMode ? 'text-cyan-200/90' : 'text-rose-200/90'
+                                      }`}
+                                    >
+                                      {isCutMode
+                                        ? (rival.powerCutT ?? 0) > 0
+                                          ? `NO PWR ${rival.powerCutT}s`
+                                          : rival.doorBroken
+                                            ? 'BREACHED'
+                                            : `Door L${rival.doorLv}`
+                                        : rival.isBaited
+                                          ? 'BAITED'
+                                          : rival.doorBroken
+                                            ? 'BREACHED'
+                                            : `Door L${rival.doorLv}`}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

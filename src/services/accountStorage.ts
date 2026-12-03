@@ -1,21 +1,47 @@
+import { getContractById } from '../game/cursedContracts';
 import type { MatchEndResult, Role } from '../game/types';
 import {
   BLOOD_OFFERINGS,
+  GACHA_CRATES,
+  MENU_BLACK_MARKET_CONVERSIONS,
+  ROOM_UPGRADE_MAX_LEVEL,
+  SOUL_SHARD_VALUES,
   calculateBloodKeysReward,
   calculateNightmareXpReward,
   calculateSoulShardsReward,
   extractMatchRiskStats,
+  getBlackMarketGearById,
+  getDirectCardBloodKeyPrice,
   getLoadoutItemById,
+  getNextRoomUpgradeInfo,
   getNightmareCosmeticById,
   getNightmareProgress,
+  getRoomUpgradeItemById,
+  getRoomUpgradeMaxAllowedLevel,
+  getSoulShardIapPackById,
+  getSoulShardSkinById,
   getUnlockedCosmeticsForLevel,
+  getUtcDateKey,
   getVictoryVaultItemById,
   getWinStreakBounty,
   requestRewardedAd,
+  resolveMatchExtraction,
+  rollGachaCrate,
+  type BlackMarketGearId,
+  type BlackMarketGearSlot,
   type BloodOfferingId,
   type CosmeticCategory,
+  type EmeraldConversionId,
+  type EquippedBlackMarketGear,
+  type GachaCrateId,
+  type GachaRollResult,
+  type MatchExtractionInput,
+  type MatchExtractionResult,
   type MatchRiskStats,
   type NightmareLevelProgress,
+  type RoomUpgradeItemId,
+  type RoomUpgradeLevels,
+  type SoulShardIapPackDef,
   type SoulShardsBreakdownItem,
   type WinStreakBounty,
 } from '../game/metaProgression';
@@ -53,11 +79,27 @@ export interface EquippedCosmetics {
   prestigeTag: string | null;
 }
 
+export interface DailyAdShardsState {
+  dateKey: string;
+  count: number;
+}
+
+export interface WatchAdShardsStatus {
+  dateKey: string;
+  used: number;
+  remaining: number;
+  limit: number;
+  reward: number;
+}
+
 export interface LastMatchRewardSnapshot {
   soulShards: number;
   bloodKeys: number;
   nightmareXp: number;
   xp: number;
+  emeraldsBanked?: number;
+  emeraldsLost?: number;
+  lootedSoulShardsPersisted?: number;
   doubled: boolean;
   won: boolean;
 }
@@ -72,9 +114,14 @@ export interface PlayerProfile {
   updatedAt: number;
   soulShards: number;
   bloodKeys: number;
+  emeralds: number;
   nightmareXp: number;
   winStreak: number;
   restorableWinStreak: number;
+  roomUpgrades: RoomUpgradeLevels;
+  unlockedGearIds: BlackMarketGearId[];
+  equippedGear: EquippedBlackMarketGear;
+  dailyAdShards: DailyAdShardsState;
   unlockedContractIds: string[];
   unlockedLoadoutIds: string[];
   equippedSurvivorPerk: string | null;
@@ -89,6 +136,9 @@ export interface PostMatchMetaSummary {
   soulShardsEarned: number;
   shardBreakdown: SoulShardsBreakdownItem[];
   bloodKeysEarned: number;
+  emeraldsBanked: number;
+  emeraldsLost: number;
+  lootedSoulShardsPersisted: number;
   nightmareXpEarned: number;
   beforeNightmare: NightmareLevelProgress;
   afterNightmare: NightmareLevelProgress;
@@ -250,9 +300,23 @@ export function createDefaultProfile(now: number = Date.now()): PlayerProfile {
     updatedAt: now,
     soulShards: 0,
     bloodKeys: 0,
+    emeralds: 0,
     nightmareXp: 0,
     winStreak: 0,
     restorableWinStreak: 0,
+    roomUpgrades: {
+      bed: 1,
+      door: 1,
+    },
+    unlockedGearIds: [],
+    equippedGear: {
+      weapon: null,
+      wearable: null,
+    },
+    dailyAdShards: {
+      dateKey: getUtcDateKey(now),
+      count: 0,
+    },
     unlockedContractIds: [],
     unlockedLoadoutIds: [],
     equippedSurvivorPerk: null,
@@ -351,10 +415,56 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
 
   const soulShards = clampNonNegInt(obj.soulShards);
   const bloodKeys = clampNonNegInt(obj.bloodKeys);
+  const emeralds = clampNonNegInt(obj.emeralds);
   const nightmareXp = clampNonNegInt(obj.nightmareXp);
   const winStreak = clampNonNegInt(obj.winStreak, 9999);
   const restorableWinStreak =
     winStreak === 0 ? clampNonNegInt(obj.restorableWinStreak, 9999) : 0;
+
+  const maxRoomUpgradeForAccount = getRoomUpgradeMaxAllowedLevel(level);
+  const rawRoomUpgrades = (obj.roomUpgrades && typeof obj.roomUpgrades === 'object'
+    ? obj.roomUpgrades
+    : {}) as Record<string, unknown>;
+  const clampRoomLv = (val: unknown): number => {
+    if (typeof val !== 'number' || !Number.isFinite(val)) return 1;
+    return Math.max(1, Math.min(ROOM_UPGRADE_MAX_LEVEL, maxRoomUpgradeForAccount, Math.floor(val)));
+  };
+  const roomUpgrades: RoomUpgradeLevels = {
+    bed: clampRoomLv(rawRoomUpgrades.bed),
+    door: clampRoomLv(rawRoomUpgrades.door),
+  };
+
+  const unlockedGearIds = sanitizeStringArray(obj.unlockedGearIds).filter(
+    (id): id is BlackMarketGearId => getBlackMarketGearById(id) !== null,
+  );
+  const rawEquippedGear = (obj.equippedGear && typeof obj.equippedGear === 'object'
+    ? obj.equippedGear
+    : {}) as Record<string, unknown>;
+  const validateGearSlot = (
+    val: unknown,
+    slot: BlackMarketGearSlot,
+  ): BlackMarketGearId | null => {
+    const id = sanitizeNullableId(val);
+    if (!id || !unlockedGearIds.includes(id as BlackMarketGearId)) return null;
+    const def = getBlackMarketGearById(id);
+    return def && def.slot === slot ? def.id : null;
+  };
+  const equippedGear: EquippedBlackMarketGear = {
+    weapon: validateGearSlot(rawEquippedGear.weapon, 'weapon'),
+    wearable: validateGearSlot(rawEquippedGear.wearable, 'wearable'),
+  };
+
+  const rawDailyAd = (obj.dailyAdShards && typeof obj.dailyAdShards === 'object'
+    ? obj.dailyAdShards
+    : {}) as Record<string, unknown>;
+  const dailyAdDateKey =
+    typeof rawDailyAd.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawDailyAd.dateKey)
+      ? rawDailyAd.dateKey
+      : getUtcDateKey(updatedAt);
+  const dailyAdShards: DailyAdShardsState = {
+    dateKey: dailyAdDateKey,
+    count: clampNonNegInt(rawDailyAd.count, SOUL_SHARD_VALUES.WATCH_AD_DAILY_LIMIT),
+  };
 
   const unlockedContractIds = sanitizeStringArray(obj.unlockedContractIds);
   const unlockedLoadoutIds = sanitizeStringArray(obj.unlockedLoadoutIds).filter(
@@ -401,7 +511,7 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
       const vaultItem = getVictoryVaultItemById(id);
       return vaultItem && vaultItem.kind === 'prestige_tag' ? id : null;
     }
-    const def = getNightmareCosmeticById(id);
+    const def = getNightmareCosmeticById(id) ?? getSoulShardSkinById(id);
     return def && def.category === category ? id : null;
   };
 
@@ -423,6 +533,9 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
       bloodKeys: clampNonNegInt(lmr.bloodKeys),
       nightmareXp: clampNonNegInt(lmr.nightmareXp),
       xp: clampNonNegInt(lmr.xp),
+      emeraldsBanked: clampNonNegInt(lmr.emeraldsBanked),
+      emeraldsLost: clampNonNegInt(lmr.emeraldsLost),
+      lootedSoulShardsPersisted: clampNonNegInt(lmr.lootedSoulShardsPersisted),
       doubled: Boolean(lmr.doubled),
       won: Boolean(lmr.won),
     };
@@ -438,9 +551,14 @@ export function validateAndNormalizeProfile(raw: unknown): PlayerProfile | null 
     updatedAt,
     soulShards,
     bloodKeys,
+    emeralds,
     nightmareXp,
     winStreak,
     restorableWinStreak,
+    roomUpgrades,
+    unlockedGearIds,
+    equippedGear,
+    dailyAdShards,
     unlockedContractIds,
     unlockedLoadoutIds,
     equippedSurvivorPerk,
@@ -596,27 +714,379 @@ export class AccountStorageService {
     });
   }
 
+  /**
+   * Character gear & weapons are strictly removed from Soul Shard purchases.
+   * Retained for interface compatibility; always rejects Soul Shard gear purchases.
+   */
   unlockLoadoutItem(
-    itemId: string,
+    _itemId: string,
   ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
-    const item = getLoadoutItemById(itemId);
-    if (!item) {
-      return { ok: false, error: 'Unknown loadout item.' };
+    return {
+      ok: false,
+      error: 'Character gear and weapons cannot be purchased with Soul Shards. Use Emeralds in the Black Market.',
+    };
+  }
+
+  // ============================================================================
+  // Blood Keys: Direct Card Buy & 3 Gacha Crates (with Duplicate Shard Conversion)
+  // ============================================================================
+
+  buyCardWithBloodKeys(
+    cardId: string,
+  ): { ok: true; profile: PlayerProfile; price: number } | { ok: false; error: string } {
+    const card = getContractById(cardId);
+    if (!card) {
+      return { ok: false, error: 'Unknown card.' };
     }
     const current = this.getProfile();
-    if (current.unlockedLoadoutIds.includes(item.id)) {
-      return { ok: false, error: 'Loadout item already unlocked.' };
+    if (card.unlockedByDefault || current.unlockedContractIds.includes(card.id)) {
+      return { ok: false, error: 'Card already unlocked.' };
     }
-    if (current.soulShards < item.shardCost) {
+    const price = getDirectCardBloodKeyPrice(card.rarity);
+    if (price === null) {
+      return { ok: false, error: 'Common cards are not sold directly for Blood Keys.' };
+    }
+    if (current.bloodKeys < price) {
+      return { ok: false, error: 'Not enough Blood Keys.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      bloodKeys: current.bloodKeys - price,
+      unlockedContractIds: [...current.unlockedContractIds, card.id],
+    });
+    return { ok: true, profile: updated, price };
+  }
+
+  openGachaCrate(
+    crateId: GachaCrateId,
+    rng: () => number = Math.random,
+  ): { ok: true; profile: PlayerProfile; result: GachaRollResult } | { ok: false; error: string } {
+    const crate = GACHA_CRATES[crateId];
+    if (!crate) {
+      return { ok: false, error: 'Unknown Gacha Crate.' };
+    }
+    const current = this.getProfile();
+    if (current.bloodKeys < crate.bloodKeyCost) {
+      return { ok: false, error: 'Not enough Blood Keys.' };
+    }
+
+    const result = rollGachaCrate(crateId, current.unlockedContractIds, rng);
+    const updated = this.saveProfile({
+      ...current,
+      bloodKeys: current.bloodKeys - crate.bloodKeyCost,
+      soulShards: current.soulShards + result.duplicateSoulShards,
+      unlockedContractIds: result.isDuplicate
+        ? current.unlockedContractIds
+        : [...current.unlockedContractIds, result.card.id],
+    });
+    return { ok: true, profile: updated, result };
+  }
+
+  // ============================================================================
+  // Soul Shards: Watch Ad (+40, max 5/day), IAP Placeholder, Room Upgrades & Skins
+  // ============================================================================
+
+  getWatchAdShardsStatus(now: number = Date.now()): WatchAdShardsStatus {
+    const current = this.getProfile();
+    const dateKey = getUtcDateKey(now);
+    const used = current.dailyAdShards.dateKey === dateKey ? current.dailyAdShards.count : 0;
+    const limit = SOUL_SHARD_VALUES.WATCH_AD_DAILY_LIMIT;
+    return {
+      dateKey,
+      used,
+      remaining: Math.max(0, limit - used),
+      limit,
+      reward: SOUL_SHARD_VALUES.WATCH_AD_REWARD,
+    };
+  }
+
+  claimWatchAdSoulShards(
+    now: number = Date.now(),
+  ):
+    | { ok: true; profile: PlayerProfile; shardsAwarded: number; status: WatchAdShardsStatus }
+    | { ok: false; error: string; status: WatchAdShardsStatus } {
+    const status = this.getWatchAdShardsStatus(now);
+    if (status.remaining <= 0) {
+      return {
+        ok: false,
+        error: `Daily Watch Ad limit reached (${status.limit}/${status.limit}).`,
+        status,
+      };
+    }
+
+    const current = this.getProfile();
+    const nextCount = status.used + 1;
+    const reward = SOUL_SHARD_VALUES.WATCH_AD_REWARD;
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards + reward,
+      dailyAdShards: {
+        dateKey: status.dateKey,
+        count: nextCount,
+      },
+    });
+    return {
+      ok: true,
+      profile: updated,
+      shardsAwarded: reward,
+      status: {
+        ...status,
+        used: nextCount,
+        remaining: Math.max(0, status.limit - nextCount),
+      },
+    };
+  }
+
+  async watchAdForSoulShards(
+    now: number = Date.now(),
+  ): Promise<
+    | { ok: true; profile: PlayerProfile; shardsAwarded: number; status: WatchAdShardsStatus }
+    | { ok: false; error: string; status: WatchAdShardsStatus }
+  > {
+    const status = this.getWatchAdShardsStatus(now);
+    if (status.remaining <= 0) {
+      return {
+        ok: false,
+        error: `Daily Watch Ad limit reached (${status.limit}/${status.limit}).`,
+        status,
+      };
+    }
+    const completed = await requestRewardedAd('soul_shards_ad');
+    if (!completed) {
+      return { ok: false, error: 'Rewarded ad was not completed.', status };
+    }
+    return this.claimWatchAdSoulShards(now);
+  }
+
+  purchaseSoulShardIapPlaceholder(
+    packId: string,
+    opts?: { simulateGrant?: boolean },
+  ):
+    | { ok: true; profile: PlayerProfile; pack: SoulShardIapPackDef; simulated: true }
+    | { ok: false; error: string; status: 'placeholder' | 'invalid'; pack: SoulShardIapPackDef | null } {
+    const pack = getSoulShardIapPackById(packId);
+    if (!pack) {
+      return { ok: false, error: 'Unknown Soul Shard IAP pack.', status: 'invalid', pack: null };
+    }
+    if (!opts?.simulateGrant) {
+      return {
+        ok: false,
+        error: `Store IAP placeholder (${pack.name} · ${pack.priceUsd}) is not yet connected.`,
+        status: 'placeholder',
+        pack,
+      };
+    }
+    const current = this.getProfile();
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards + pack.shards,
+    });
+    return { ok: true, profile: updated, pack, simulated: true };
+  }
+
+  upgradeRoomItem(
+    itemId: RoomUpgradeItemId,
+  ):
+    | { ok: true; profile: PlayerProfile; itemId: RoomUpgradeItemId; newLevel: number; shardCost: number }
+    | { ok: false; error: string } {
+    const def = getRoomUpgradeItemById(itemId);
+    if (!def) {
+      return { ok: false, error: 'Unknown room item.' };
+    }
+    const current = this.getProfile();
+    const currentLv = current.roomUpgrades[itemId] ?? 1;
+    const info = getNextRoomUpgradeInfo(currentLv, current.level, current.soulShards);
+
+    if (info.cappedByMaxLevel || info.nextLevel === null || info.shardCost === null) {
+      return { ok: false, error: `${def.name} is already at max Level ${ROOM_UPGRADE_MAX_LEVEL}.` };
+    }
+    if (info.cappedByAccountLevel) {
+      return {
+        ok: false,
+        error: `Requires Account Level ${info.requiredAccountLevel} to upgrade ${def.name} to Lv.${info.nextLevel}.`,
+      };
+    }
+    if (current.soulShards < info.shardCost) {
       return { ok: false, error: 'Not enough Soul Shards.' };
     }
 
     const updated = this.saveProfile({
       ...current,
-      soulShards: current.soulShards - item.shardCost,
-      unlockedLoadoutIds: [...current.unlockedLoadoutIds, item.id],
+      soulShards: current.soulShards - info.shardCost,
+      roomUpgrades: {
+        ...current.roomUpgrades,
+        [itemId]: info.nextLevel,
+      },
+    });
+    return {
+      ok: true,
+      profile: updated,
+      itemId,
+      newLevel: info.nextLevel,
+      shardCost: info.shardCost,
+    };
+  }
+
+  buySkinWithSoulShards(
+    skinId: string,
+  ): { ok: true; profile: PlayerProfile; shardCost: number } | { ok: false; error: string } {
+    const skin = getSoulShardSkinById(skinId);
+    if (!skin) {
+      return { ok: false, error: 'Unknown skin.' };
+    }
+    const current = this.getProfile();
+    if (current.unlockedCosmeticIds.includes(skin.id)) {
+      return { ok: false, error: 'Skin already unlocked.' };
+    }
+    if (current.soulShards < skin.shardCost) {
+      return { ok: false, error: 'Not enough Soul Shards.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      soulShards: current.soulShards - skin.shardCost,
+      unlockedCosmeticIds: [...current.unlockedCosmeticIds, skin.id],
+    });
+    return { ok: true, profile: updated, shardCost: skin.shardCost };
+  }
+
+  // ============================================================================
+  // Emeralds: Menu Black Market Conversions, Permanent Gear & Extraction
+  // ============================================================================
+
+  convertEmeralds(
+    conversionId: EmeraldConversionId,
+    count: number = 1,
+  ):
+    | {
+        ok: true;
+        profile: PlayerProfile;
+        emeraldsSpent: number;
+        rewardType: 'soulShards' | 'xp' | 'bloodKeys';
+        rewardAmount: number;
+      }
+    | { ok: false; error: string } {
+    const def = MENU_BLACK_MARKET_CONVERSIONS[conversionId];
+    if (!def) {
+      return { ok: false, error: 'Unknown Black Market conversion.' };
+    }
+    const safeCount = Math.floor(count);
+    if (!Number.isFinite(safeCount) || safeCount <= 0) {
+      return { ok: false, error: 'Conversion quantity must be at least 1.' };
+    }
+    const emeraldsSpent = def.emeraldCost * safeCount;
+    const rewardAmount = def.rewardAmount * safeCount;
+    const current = this.getProfile();
+    if (current.emeralds < emeraldsSpent) {
+      return { ok: false, error: 'Not enough Emeralds.' };
+    }
+
+    let nextSoulShards = current.soulShards;
+    let nextBloodKeys = current.bloodKeys;
+    let nextLevel = current.level;
+    let nextXp = current.xp;
+    let nextNightmareXp = current.nightmareXp;
+
+    if (def.rewardType === 'soulShards') {
+      nextSoulShards += rewardAmount;
+    } else if (def.rewardType === 'bloodKeys') {
+      nextBloodKeys += rewardAmount;
+    } else if (def.rewardType === 'xp') {
+      const normalized = normalizeLevelAndXp(current.level, current.xp + rewardAmount);
+      nextLevel = normalized.level;
+      nextXp = normalized.xp;
+      nextNightmareXp = current.nightmareXp + rewardAmount;
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      emeralds: current.emeralds - emeraldsSpent,
+      soulShards: nextSoulShards,
+      bloodKeys: nextBloodKeys,
+      level: nextLevel,
+      xp: nextXp,
+      nightmareXp: nextNightmareXp,
+    });
+    return {
+      ok: true,
+      profile: updated,
+      emeraldsSpent,
+      rewardType: def.rewardType,
+      rewardAmount,
+    };
+  }
+
+  buyBlackMarketGear(
+    gearId: BlackMarketGearId,
+  ): { ok: true; profile: PlayerProfile; emeraldCost: number } | { ok: false; error: string } {
+    const gear = getBlackMarketGearById(gearId);
+    if (!gear) {
+      return { ok: false, error: 'Unknown Black Market gear.' };
+    }
+    const current = this.getProfile();
+    if (current.unlockedGearIds.includes(gear.id)) {
+      return { ok: false, error: `${gear.name} is already owned.` };
+    }
+    if (current.emeralds < gear.emeraldCost) {
+      return { ok: false, error: 'Not enough Emeralds.' };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      emeralds: current.emeralds - gear.emeraldCost,
+      unlockedGearIds: [...current.unlockedGearIds, gear.id],
+    });
+    return { ok: true, profile: updated, emeraldCost: gear.emeraldCost };
+  }
+
+  equipBlackMarketGear(
+    gearId: BlackMarketGearId,
+  ): { ok: true; profile: PlayerProfile } | { ok: false; error: string } {
+    const gear = getBlackMarketGearById(gearId);
+    if (!gear) {
+      return { ok: false, error: 'Unknown Black Market gear.' };
+    }
+    const current = this.getProfile();
+    if (!current.unlockedGearIds.includes(gear.id)) {
+      return { ok: false, error: `${gear.name} is locked.` };
+    }
+
+    const updated = this.saveProfile({
+      ...current,
+      equippedGear: {
+        ...current.equippedGear,
+        [gear.slot]: gear.id,
+      },
     });
     return { ok: true, profile: updated };
+  }
+
+  unequipBlackMarketGearSlot(
+    slot: BlackMarketGearSlot,
+  ): { ok: true; profile: PlayerProfile } {
+    const current = this.getProfile();
+    const updated = this.saveProfile({
+      ...current,
+      equippedGear: {
+        ...current.equippedGear,
+        [slot]: null,
+      },
+    });
+    return { ok: true, profile: updated };
+  }
+
+  applyMatchExtraction(
+    input: MatchExtractionInput,
+  ): { profile: PlayerProfile; extraction: MatchExtractionResult } {
+    const current = this.getProfile();
+    const extraction = resolveMatchExtraction(input);
+    const updated = this.saveProfile({
+      ...current,
+      emeralds: current.emeralds + extraction.emeraldsBanked,
+      soulShards: current.soulShards + extraction.soulShardsPersisted,
+    });
+    return { profile: updated, extraction };
   }
 
   equipLoadoutItem(
@@ -749,7 +1219,7 @@ export class AccountStorageService {
         return { ok: false, error: 'Invalid prestige tag.' };
       }
     } else {
-      const def = getNightmareCosmeticById(cosmeticId);
+      const def = getNightmareCosmeticById(cosmeticId) ?? getSoulShardSkinById(cosmeticId);
       if (!def || def.category !== category) {
         return { ok: false, error: 'Cosmetic does not match slot.' };
       }
@@ -831,14 +1301,20 @@ export class AccountStorageService {
     const bounty = getWinStreakBounty(winStreakAfter);
 
     const resolvedRisk = extractMatchRiskStats(result, riskStats);
+    const extraction = resolveMatchExtraction({
+      won: result.won,
+      matchEmeralds: resolvedRisk.matchEmeralds ?? 0,
+      lootedSoulShards: resolvedRisk.lootedSoulShards ?? 0,
+    });
     const shardReward = calculateSoulShardsReward({
       survivalTimeSec: result.stats.time ?? 0,
       won: result.won,
       role: result.role,
       winStreak: winStreakAfter,
       ...resolvedRisk,
+      lootedSoulShards: extraction.soulShardsPersisted,
     });
-    const bloodKeysEarned = calculateBloodKeysReward(result.won, winStreakAfter);
+    const bloodKeysEarned = calculateBloodKeysReward(result.won, result.role);
     const nightmareXpEarned = calculateNightmareXpReward(result, winStreakAfter);
 
     const beforeNightmare = getNightmareProgress(current.nightmareXp);
@@ -866,6 +1342,9 @@ export class AccountStorageService {
       bloodKeys: bloodKeysEarned,
       nightmareXp: nightmareXpEarned,
       xp: totalXp,
+      emeraldsBanked: extraction.emeraldsBanked,
+      emeraldsLost: extraction.emeraldsLost,
+      lootedSoulShardsPersisted: extraction.soulShardsPersisted,
       doubled: false,
       won: result.won,
     };
@@ -876,6 +1355,7 @@ export class AccountStorageService {
       xp: afterXp,
       soulShards: current.soulShards + shardReward.totalShards,
       bloodKeys: current.bloodKeys + bloodKeysEarned,
+      emeralds: current.emeralds + extraction.emeraldsBanked,
       nightmareXp: nextNightmareXp,
       winStreak: winStreakAfter,
       restorableWinStreak,
@@ -911,6 +1391,9 @@ export class AccountStorageService {
       soulShardsEarned: shardReward.totalShards,
       shardBreakdown: shardReward.items,
       bloodKeysEarned,
+      emeraldsBanked: extraction.emeraldsBanked,
+      emeraldsLost: extraction.emeraldsLost,
+      lootedSoulShardsPersisted: extraction.soulShardsPersisted,
       nightmareXpEarned,
       beforeNightmare,
       afterNightmare,
@@ -1073,8 +1556,13 @@ export class AccountStorageService {
       m: {
         ss: profile.soulShards,
         bk: profile.bloodKeys,
+        em: profile.emeralds,
         nx: profile.nightmareXp,
         ws: profile.winStreak,
+        ru: profile.roomUpgrades,
+        ug: profile.unlockedGearIds,
+        eg: profile.equippedGear,
+        da: profile.dailyAdShards,
         uc: profile.unlockedContractIds,
         ul: profile.unlockedLoadoutIds,
         esp: profile.equippedSurvivorPerk,
@@ -1132,8 +1620,13 @@ export class AccountStorageService {
             ? {
                 soulShards: m.ss,
                 bloodKeys: m.bk,
+                emeralds: m.em,
                 nightmareXp: m.nx,
                 winStreak: m.ws,
+                roomUpgrades: m.ru,
+                unlockedGearIds: m.ug,
+                equippedGear: m.eg,
+                dailyAdShards: m.da,
                 unlockedContractIds: m.uc,
                 unlockedLoadoutIds: m.ul,
                 equippedSurvivorPerk: m.esp,
