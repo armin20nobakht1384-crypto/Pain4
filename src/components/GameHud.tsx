@@ -170,6 +170,8 @@ export const IN_MATCH_BM_ITEMS: readonly InMatchBlackMarketItemDef[] = [
 
 interface GameHudProps {
   hud: HudSnapshot;
+  playerHp?: number;
+  playerMaxHp?: number;
   muted: boolean;
   scoutActive: boolean;
   banner: { text: string; tone: BannerTone } | null;
@@ -232,8 +234,172 @@ const NIGHT_EVENT_ACTIVE_LABEL: Record<NightEventId, { title: string; style: str
 
 
 
+function PlayerHpBar({ hp, maxHp }: { hp: number; maxHp: number }) {
+  const safeMax = Math.max(1, maxHp);
+  const clampedHp = Math.max(0, Math.min(safeMax, hp));
+  const displayHp = Math.ceil(clampedHp);
+  const displayMax = Math.ceil(safeMax);
+  const hpPct = Math.max(0, Math.min(100, (clampedHp / safeMax) * 100));
+
+  const [trailPct, setTrailPct] = useState(hpPct);
+  const [hitFlash, setHitFlash] = useState(false);
+  const [healFlash, setHealFlash] = useState(false);
+
+  const prevHpRef = useRef<number>(clampedHp);
+  const trailTimerRef = useRef<number | null>(null);
+  const hitTimerRef = useRef<number | null>(null);
+  const healTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const prevHp = prevHpRef.current;
+    prevHpRef.current = clampedHp;
+
+    if (clampedHp < prevHp - 0.05) {
+      if (trailTimerRef.current !== null) window.clearTimeout(trailTimerRef.current);
+      if (hitTimerRef.current !== null) window.clearTimeout(hitTimerRef.current);
+      setHitFlash(true);
+      trailTimerRef.current = window.setTimeout(() => {
+        setTrailPct(hpPct);
+        trailTimerRef.current = null;
+      }, 170);
+      hitTimerRef.current = window.setTimeout(() => {
+        setHitFlash(false);
+        hitTimerRef.current = null;
+      }, 240);
+    } else if (clampedHp > prevHp + 0.05) {
+      if (trailTimerRef.current !== null) {
+        window.clearTimeout(trailTimerRef.current);
+        trailTimerRef.current = null;
+      }
+      setTrailPct(hpPct);
+      if (prevHp > 0) {
+        if (healTimerRef.current !== null) window.clearTimeout(healTimerRef.current);
+        setHealFlash(true);
+        healTimerRef.current = window.setTimeout(() => {
+          setHealFlash(false);
+          healTimerRef.current = null;
+        }, 460);
+      }
+    } else if (trailTimerRef.current === null) {
+      setTrailPct(hpPct);
+    }
+  }, [clampedHp, hpPct]);
+
+  useEffect(() => {
+    return () => {
+      if (trailTimerRef.current !== null) window.clearTimeout(trailTimerRef.current);
+      if (hitTimerRef.current !== null) window.clearTimeout(hitTimerRef.current);
+      if (healTimerRef.current !== null) window.clearTimeout(healTimerRef.current);
+    };
+  }, []);
+
+  const isDead = displayHp <= 0;
+  const isDanger = !isDead && hpPct < 30;
+  const isCaution = !isDead && hpPct >= 30 && hpPct < 60;
+
+  const containerTone = healFlash
+    ? 'border-emerald-400/95 bg-[#071f17]/95 shadow-[0_0_18px_rgba(52,211,153,0.55)]'
+    : hitFlash
+      ? 'border-rose-400/95 bg-[#290913]/95 shadow-[0_0_18px_rgba(244,63,94,0.55)]'
+      : isDanger
+        ? 'animate-pulse border-rose-500/90 bg-[#260710]/95 shadow-[0_0_18px_rgba(244,63,94,0.52)]'
+        : isDead
+          ? 'border-rose-800/70 bg-[#14080d]/92 opacity-80'
+          : 'border-white/14 bg-[#090d16]/94 shadow-[0_4px_14px_rgba(0,0,0,0.55)]';
+
+  const fillTone = isDanger || isDead
+    ? 'bg-gradient-to-r from-rose-600 via-red-500 to-rose-400'
+    : isCaution
+      ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300'
+      : 'bg-gradient-to-r from-emerald-500 via-emerald-400 to-lime-300';
+
+  const textTone = isDanger || isDead
+    ? 'text-rose-200'
+    : healFlash
+      ? 'text-emerald-200'
+      : isCaution
+        ? 'text-amber-100'
+        : 'text-emerald-100';
+
+  return (
+    <div
+      data-testid="player-hp-bar"
+      aria-label={`Player Health ${displayHp} of ${displayMax}`}
+      className={`pointer-events-none flex items-center gap-2 px-2.5 py-1 rounded-xl border transition-colors duration-150 ${containerTone}`}
+    >
+      {/* Heart SVG + Numeric HP Readout */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        <svg
+          viewBox="0 0 16 16"
+          aria-hidden="true"
+          className={`w-3.5 h-3.5 shrink-0 ${
+            isDanger || hitFlash
+              ? 'text-rose-400'
+              : healFlash
+                ? 'text-emerald-300'
+                : isCaution
+                  ? 'text-amber-400'
+                  : 'text-emerald-400'
+          }`}
+          fill="currentColor"
+        >
+          <path d="M8 14.25l-.95-.86C3.4 10.1 1.25 8.15 1.25 5.65A3.65 3.65 0 0 1 4.9 2c1.24 0 2.43.62 3.1 1.62A3.73 3.73 0 0 1 11.1 2a3.65 3.65 0 0 1 3.65 3.65c0 2.5-2.15 4.45-5.8 7.74L8 14.25z" />
+        </svg>
+        <span
+          data-testid="player-hp-text"
+          className={`text-[11px] font-black font-mono-num tabular-nums tracking-wide whitespace-nowrap leading-none ${textTone}`}
+        >
+          HP {displayHp}/{displayMax}
+        </span>
+      </div>
+
+      {/* Bar Track with Delayed Damage-Drain Trail & Heal Flash */}
+      <div className="relative flex-1 min-w-0 h-2.5 rounded-full bg-slate-950/90 border border-white/12 overflow-hidden">
+        {/* Delayed white-amber damage drain trail */}
+        <div
+          data-testid="player-hp-trail"
+          className="absolute inset-y-0 left-0 rounded-full bg-amber-300/85 transition-[width] duration-500 ease-out"
+          style={{ width: `${Math.max(hpPct, trailPct)}%` }}
+        />
+        {/* Active HP Fill */}
+        <div
+          data-testid="player-hp-fill"
+          className={`relative h-full rounded-full transition-[width] duration-100 ease-out ${fillTone}`}
+          style={{ width: `${hpPct}%` }}
+        >
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-white/35 rounded-full" />
+        </div>
+        {/* Subtle Heal Flash Overlay */}
+        {healFlash && (
+          <div
+            data-testid="player-hp-heal-flash"
+            className="absolute inset-0 bg-emerald-300/40 animate-pulse pointer-events-none"
+          />
+        )}
+      </div>
+
+      {/* Compact Right Status / Percentage Readout */}
+      <span
+        className={`text-[9.5px] font-black font-mono-num tabular-nums tracking-wider uppercase whitespace-nowrap shrink-0 leading-none ${
+          isDanger
+            ? 'text-rose-300'
+            : isDead
+              ? 'text-rose-400'
+              : healFlash
+                ? 'text-emerald-300'
+                : 'text-slate-300/90'
+        }`}
+      >
+        {isDead ? 'DOWN' : isDanger ? 'LOW!' : `${Math.round(hpPct)}%`}
+      </span>
+    </div>
+  );
+}
+
 export function GameHud({
   hud,
+  playerHp,
+  playerMaxHp,
   muted,
   scoutActive,
   banner,
@@ -482,6 +648,14 @@ export function GameHud({
           </div>
         </div>
 
+        {/* PROMINENT PLAYER HP BAR (Clean dedicated row above Economy, Event Banners & Minimap) */}
+        {hud.playerRole === 'survivor' &&
+          surv &&
+          playerHp !== undefined &&
+          playerMaxHp !== undefined && (
+            <PlayerHpBar hp={playerHp} maxHp={playerMaxHp} />
+          )}
+
         {/*
           DEDICATED NOTIFICATION STACK + TOP-RIGHT MINIMAP ROW
           Normal flex flow guarantees alerts and Minimap have clean breathing room with zero overlap.
@@ -595,7 +769,7 @@ export function GameHud({
                 data-testid="extraction-panic-banner"
                 className="animate-pulse rounded-lg px-2.5 py-1.5 text-[10.5px] font-black tracking-wide shadow-[0_6px_20px_rgba(225,29,72,0.55)] border-2 border-amber-300 bg-[#52081a]/95 text-amber-100 max-w-full leading-snug"
               >
-                NIGHT IN {surv.extractionSeconds}s — GET TO YOUR ROOM!
+                DUSK IN {surv.extractionSeconds}s — FOREST GROWS DEADLY!
               </div>
             )}
 

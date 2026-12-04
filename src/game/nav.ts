@@ -1,5 +1,9 @@
 import { Config } from './config';
 import type { Room, TileCoord, Vec2, WoodsTree } from './types';
+import {
+  isPointInForest,
+  pickBestTransitionGate,
+} from './worldGeometry';
 
 export interface CollidableActor {
   id: string | number;
@@ -9,10 +13,10 @@ export interface CollidableActor {
 }
 
 /**
- * Single Source of Truth 18x32 Mansion Tile Map + North Cursed Woods Extension,
- * Corner-Safe A* Pathfinding (mansion interior) + Lightweight Woods Gate Bridging,
+ * Single Source of Truth 18x32 6-Room Mansion Tile Map + 3-Sided Cursed Forest (North, West, East),
+ * Corner-Safe A* Pathfinding (mansion interior) + Multi-Gate Forest Bridging (North/West/East Gates),
  * and Sub-Stepped Circle-vs-Tile-AABB + Circle-vs-Tree Collision Resolution.
- * Tile types: 0 = Corridor, 1 = Solid Wall, 2 = Room Floor, 3 = Doorway, 4 = Woods Gate.
+ * Tile types: 0 = Corridor, 1 = Solid Wall, 2 = Room Floor, 3 = Doorway, 4 = Forest/Hell Gate.
  */
 export class GridNav {
   readonly cols = Config.COLS;
@@ -38,35 +42,56 @@ export class GridNav {
           m[r][c] = 1;
           continue;
         }
-        // Central cross corridor: cols 7..10 (160px) OR rows 14..17 (160px)
-        if ((c >= 7 && c <= 10) || (r >= 14 && r <= 17)) {
+        // Central vertical spine corridor: cols 7..10 (160px wide)
+        // Grand West-East Forest Corridor: rows 19..21 (120px tall)
+        if ((c >= 7 && c <= 10) || (r >= 19 && r <= 21)) {
           m[r][c] = 0;
           continue;
         }
-        // Inner walls around the 4 rooms
+        // Inner vertical room walls (col 6 & col 11) and horizontal tier dividers (rows 9, 18, 22)
         const isInnerV = c === 6 || c === 11;
-        const isInnerH = r === 13 || r === 18;
+        const isInnerH = r === 9 || r === 18 || r === 22;
         if (isInnerV || isInnerH) {
           m[r][c] = 1;
         } else {
-          m[r][c] = 2; // Room interior
+          m[r][c] = 2; // 6 equal 5x8 Room interiors (rows 1..8, 10..17, 23..30)
         }
       }
     }
-    // Generous 2-tile-wide (80px) doorways facing central vertical corridor
-    m[8][6] = 3;
-    m[9][6] = 3;
-    m[8][11] = 3;
-    m[9][11] = 3;
-    m[22][6] = 3;
-    m[23][6] = 3;
-    m[22][11] = 3;
-    m[23][11] = 3;
-    // Open full 4-tile-wide (160px) WOODS GATE archway spanning central corridor (cols 7..10, row 0)
+
+    // 6 generous 2-tile-wide (80px) vertical doorways facing the central spine corridor
+    // Tier 1 — North Rooms (0 & 1)
+    m[4][6] = 3;
+    m[5][6] = 3;
+    m[4][11] = 3;
+    m[5][11] = 3;
+    // Tier 2 — Mid Rooms (2 & 3)
+    m[13][6] = 3;
+    m[14][6] = 3;
+    m[13][11] = 3;
+    m[14][11] = 3;
+    // Tier 3 — South Rooms (4 & 5)
+    m[26][6] = 3;
+    m[27][6] = 3;
+    m[26][11] = 3;
+    m[27][11] = 3;
+
+    // 1. NORTH FOREST GATE (cols 7..10, row 0 — 160px wide)
     m[0][7] = 4;
     m[0][8] = 4;
     m[0][9] = 4;
     m[0][10] = 4;
+
+    // 2. WEST FOREST GATE (col 0, rows 19..21 — 120px wide)
+    m[19][0] = 4;
+    m[20][0] = 4;
+    m[21][0] = 4;
+
+    // 3. EAST FOREST GATE (col 17, rows 19..21 — 120px wide)
+    m[19][17] = 4;
+    m[20][17] = 4;
+    m[21][17] = 4;
+
     return m;
   }
 
@@ -104,6 +129,45 @@ export class GridNav {
     return false;
   }
 
+  /**
+   * Computes a lightweight waypoint list between two points that are both inside the 3-sided forest,
+   * automatically routing around the NW / NE outer mansion corners when moving between wings.
+   */
+  private buildForestToForestPath(sx: number, sy: number, tx: number, ty: number): Vec2[] {
+    const startWest = sx < 0 && sy >= 0;
+    const startEast = sx > Config.WORLD_W && sy >= 0;
+    const goalWest = tx < 0 && ty >= 0;
+    const goalEast = tx > Config.WORLD_W && ty >= 0;
+
+    if (startWest && goalEast) {
+      return [
+        { x: -110, y: -95 },
+        { x: Config.WORLD_W + 110, y: -95 },
+        { x: tx, y: ty },
+      ];
+    }
+    if (startEast && goalWest) {
+      return [
+        { x: Config.WORLD_W + 110, y: -95 },
+        { x: -110, y: -95 },
+        { x: tx, y: ty },
+      ];
+    }
+    if ((startWest && ty < 0 && tx > 0) || (goalWest && sy < 0 && sx > 0)) {
+      return [
+        { x: -95, y: -95 },
+        { x: tx, y: ty },
+      ];
+    }
+    if ((startEast && ty < 0 && tx < Config.WORLD_W) || (goalEast && sy < 0 && sx < Config.WORLD_W)) {
+      return [
+        { x: Config.WORLD_W + 95, y: -95 },
+        { x: tx, y: ty },
+      ];
+    }
+    return [{ x: tx, y: ty }];
+  }
+
   findPath(
     sx: number,
     sy: number,
@@ -113,20 +177,47 @@ export class GridNav {
     actor: Pick<CollidableActor, 'id'>,
     isMonster: boolean,
   ): Vec2[] {
-    // Lightweight gate bridging for Cursed Woods (zero heavy A* inside the woods)
-    if (sy < 0 && ty < 0) {
-      return [{ x: tx, y: ty }];
+    const startInForest = isPointInForest(sx, sy);
+    const goalInForest = isPointInForest(tx, ty);
+
+    // 1. Both in the 3-sided Cursed Forest
+    if (startInForest && goalInForest) {
+      return this.buildForestToForestPath(sx, sy, tx, ty);
     }
-    if (sy < 0 && ty >= 0) {
-      const gatePt = { x: Config.WOODS_GATE_X, y: Config.WOODS_GATE_Y };
-      const innerPath = this.findMansionPath(gatePt.x, gatePt.y, tx, ty, rooms, actor, isMonster);
-      return [gatePt, ...innerPath];
+
+    // 2. Returning from 3-sided Forest into the Mansion via best Forest Gate
+    if (startInForest && !goalInForest) {
+      const gate = pickBestTransitionGate(sx, sy, tx, ty);
+      const approach = this.buildForestToForestPath(sx, sy, gate.outsideX, gate.outsideY);
+      const innerPath = this.findMansionPath(
+        gate.insideX,
+        gate.insideY,
+        tx,
+        ty,
+        rooms,
+        actor,
+        isMonster,
+      );
+      return [...approach, { x: gate.insideX, y: gate.insideY }, ...innerPath];
     }
-    if (sy >= 0 && ty < 0) {
-      const gatePt = { x: Config.WOODS_GATE_X, y: Config.WOODS_GATE_Y };
-      const toGate = this.findMansionPath(sx, sy, gatePt.x, gatePt.y, rooms, actor, isMonster);
-      return [...toGate, { x: Config.WOODS_GATE_X, y: -24 }, { x: tx, y: ty }];
+
+    // 3. Heading from Mansion out into any wing of the 3-sided Forest via best Forest Gate
+    if (!startInForest && goalInForest) {
+      const gate = pickBestTransitionGate(sx, sy, tx, ty);
+      const toGate = this.findMansionPath(
+        sx,
+        sy,
+        gate.insideX,
+        gate.insideY,
+        rooms,
+        actor,
+        isMonster,
+      );
+      const outerLeg = this.buildForestToForestPath(gate.outsideX, gate.outsideY, tx, ty);
+      return [...toGate, { x: gate.outsideX, y: gate.outsideY }, ...outerLeg];
     }
+
+    // 4. Both inside Mansion
     return this.findMansionPath(sx, sy, tx, ty, rooms, actor, isMonster);
   }
 
@@ -174,7 +265,7 @@ export class GridNav {
     let bestDist = fScore[startK];
     let iters = 0;
 
-    while (open.length > 0 && iters++ < 420) {
+    while (open.length > 0 && iters++ < 480) {
       let bestIdx = 0;
       for (let i = 1; i < open.length; i++) {
         if (fScore[open[i]] < fScore[open[bestIdx]]) bestIdx = i;
@@ -268,8 +359,13 @@ export class GridNav {
     const r = ent.radius;
     const t = this.tile;
     for (let iter = 0; iter < 2; iter++) {
-      // 1. Mansion tile collisions (only if overlapping mansion Y band [0..WORLD_H])
-      if (ent.y + r > 0) {
+      // 1. Mansion tile collisions whenever entity overlaps the [0..WORLD_W] x [0..WORLD_H] footprint
+      if (
+        ent.x + r > 0 &&
+        ent.x - r < Config.WORLD_W &&
+        ent.y + r > 0 &&
+        ent.y - r < Config.WORLD_H
+      ) {
         const minC = Math.max(0, Math.floor((ent.x - r) / t));
         const maxC = Math.min(this.cols - 1, Math.floor((ent.x + r) / t));
         const minR = Math.max(0, Math.floor((ent.y - r) / t));
@@ -307,18 +403,18 @@ export class GridNav {
         }
       }
 
-      // 2. Cursed Woods bounds & tree circular collisions (when near/inside north woods)
-      if (ent.y < 40) {
+      // 2. 3-Sided Cursed Forest outer bounds & circular tree trunk collisions (North, West, East)
+      if (ent.y < 40 || ent.x < 40 || ent.x > Config.WORLD_W - 40) {
         if (ent.x < Config.WOODS_MIN_X + r) ent.x = Config.WOODS_MIN_X + r;
         if (ent.x > Config.WOODS_MAX_X - r) ent.x = Config.WOODS_MAX_X - r;
         if (ent.y < Config.WOODS_MIN_Y + r) ent.y = Config.WOODS_MIN_Y + r;
 
-        // Prevent walking south past y=0 on the wider woods flanks outside the mansion walls
-        if ((ent.x < 0 || ent.x > Config.WORLD_W) && ent.y > -r) {
-          ent.y = -r;
+        // Clean southern ridge wall on West & East forest flanks so Hell Zone stays exclusively South-Gate accessible
+        if ((ent.x < 0 || ent.x > Config.WORLD_W) && ent.y > Config.WOODS_FLANK_MAX_Y - r) {
+          ent.y = Config.WOODS_FLANK_MAX_Y - r;
         }
 
-        // Smooth circular collision against stylized tree trunks
+        // Smooth circular anti-stuck collision against stylized forest trees across all 3 wings
         for (let i = 0; i < this.woodsTrees.length; i++) {
           const tree = this.woodsTrees[i];
           const dx = ent.x - tree.x;

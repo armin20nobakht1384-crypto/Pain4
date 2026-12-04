@@ -3,8 +3,10 @@ import test from 'node:test';
 import { Config } from './config';
 import {
   AI_MONSTER_BLOODLINES,
+  DODGE_INPUT_BUFFER_SEC,
   DOOR_HITBOX_SAFETY_MARGIN,
   GameEngine,
+  SHRINE_BOUNTY_CASH,
   SURVIVOR_BASE_SPEED,
   selectAiMonsterBloodline,
 } from './engine';
@@ -15,6 +17,13 @@ import {
   MIN_VISION_RADIUS_PX,
   computeVisibilityOverlayParams,
 } from './renderer';
+import {
+  computeDuskNightFactor,
+  computeSawtoothNightIntensity,
+  getForestWing,
+  isPointInForest,
+  isPointInMansion,
+} from './worldGeometry';
 import type { AudioPort } from './types';
 
 const silentAudio: AudioPort = {
@@ -87,13 +96,14 @@ test('Visibility Safeguard: Night and Blackout overlays guarantee 80-110px perso
   }
 });
 
-test('Door Hitboxes: all 4 rooms (especially bottom two doors) remain tappable, upgradable, and attackable with +15px margin', () => {
+test('Door Hitboxes: all 6 rooms (including bottom Rooms 4 & 5) remain tappable, upgradable, and attackable with +15px margin', () => {
   assert.equal(DOOR_HITBOX_SAFETY_MARGIN, 15);
   const engine = createTestEngine();
+  assert.equal(engine.rooms.length, 6, 'Mansion must contain 6 distinct Survivor Rooms');
   const player = engine.getPlayerSurvivor()!;
 
-  // 1. Unclaimed player can tap directly on bottom two doors (Rooms 2 & 3) including +12px safety margin
-  for (const roomId of [2, 3] as const) {
+  // 1. Unclaimed player can tap directly on bottom two doors (Rooms 4 & 5) including +12px safety margin
+  for (const roomId of [4, 5] as const) {
     const rm = engine.rooms[roomId];
     player.roomId = null;
     rm.ownerId = null;
@@ -101,10 +111,10 @@ test('Door Hitboxes: all 4 rooms (especially bottom two doors) remain tappable, 
     assert.equal(tapClaim.claimedRoom, true, `Tapping Room ${roomId} door edge (+margin) should walk to claim room`);
   }
 
-  // 2. Owned player can tap top, center, bottom, and +14px outside margin of bottom two doors in PREP, NIGHT, and DAY
+  // 2. Owned player can tap top, center, bottom, and +12px outside margin of ALL 6 doors in PREP, NIGHT, and DAY
   for (const phase of ['PREP', 'NIGHT', 'DAY'] as const) {
     engine.phase = phase;
-    for (const roomId of [0, 1, 2, 3] as const) {
+    for (const roomId of [0, 1, 2, 3, 4, 5] as const) {
       const rm = engine.rooms[roomId];
       player.roomId = roomId;
       rm.ownerId = player.id;
@@ -112,11 +122,11 @@ test('Door Hitboxes: all 4 rooms (especially bottom two doors) remain tappable, 
       rm.doorBroken = false;
 
       const testPoints = [
-        { x: rm.door.x, y: rm.door.y }, // center
-        { x: rm.door.x, y: rm.door.y - 40 - 12 }, // top edge + safety margin
-        { x: rm.door.x, y: rm.door.y + 40 + 12 }, // bottom edge + safety margin
-        { x: rm.door.x + 20 + 12, y: rm.door.y + 32 }, // right edge + safety margin
-        { x: rm.door.x - 20 - 12, y: rm.door.y - 32 }, // left edge + safety margin
+        { x: rm.door.x, y: rm.door.y },
+        { x: rm.door.x, y: rm.door.y - 40 - 12 },
+        { x: rm.door.x, y: rm.door.y + 40 + 12 },
+        { x: rm.door.x + 20 + 12, y: rm.door.y + 32 },
+        { x: rm.door.x - 20 - 12, y: rm.door.y - 32 },
       ];
 
       for (const pt of testPoints) {
@@ -128,7 +138,6 @@ test('Door Hitboxes: all 4 rooms (especially bottom two doors) remain tappable, 
         );
       }
 
-      // Verify upgrade action executes cleanly on bottom doors
       const prevLv = rm.doorLv;
       if (prevLv < Config.DOORS.length - 1) {
         engine.dispatch(player.id, { type: 'buyOrUpgrade', target: 'door' });
@@ -137,23 +146,22 @@ test('Door Hitboxes: all 4 rooms (especially bottom two doors) remain tappable, 
     }
   }
 
-  // 3. AI Monster can attack bottom two doors (Rooms 2 & 3) even when positioned near door corner (+margin)
+  // 3. AI Monster can attack bottom two doors (Rooms 4 & 5) even when positioned near door corner (+margin)
   engine.phase = 'NIGHT';
   engine.phaseTimer = Config.NIGHT_TIME;
   const m = engine.monster!;
 
-  for (const roomId of [2, 3] as const) {
+  for (const roomId of [4, 5] as const) {
     const rm = engine.rooms[roomId];
     rm.doorBroken = false;
     rm.doorHp = 300;
     rm.doorMaxHp = 300;
     m.x = rm.door.outX;
-    m.y = rm.door.y + 38; // Near bottom edge of the 2-tile door
+    m.y = rm.door.y + 38;
     m.atkCd = 0;
     m.atkPhase = 'idle';
     m.atkPhaseT = 0;
 
-    // Step simulation through windup + cleave resolution
     for (let i = 0; i < 12; i++) {
       engine.update(0.04);
     }
@@ -198,3 +206,97 @@ test('Pacing & Physics Softening: 15-20% slower speeds, smooth ease-out player d
   assert.ok(engine.hellZone.bounds.minY >= Config.WORLD_H, 'Hell Zone must remain intact below mansion');
   assert.ok(engine.hellZone.bounds.maxY > engine.hellZone.bounds.minY + 200, 'Hell Zone arena height must remain intact');
 });
+
+test('True Free-Roam Forest: PREP->NIGHT never teleports player to bed and never triggers auto-blackout', () => {
+  const engine = createTestEngine();
+  const player = engine.getPlayerSurvivor()!;
+  // Place unclaimed player deep in the West Forest Wing (Bramble Hollow)
+  player.roomId = null;
+  player.x = -260;
+  player.y = 620;
+  assert.equal(isPointInForest(player.x, player.y), true);
+  assert.equal(getForestWing(player.x, player.y), 'west');
+
+  // Step across PREP -> NIGHT boundary
+  engine.phase = 'PREP';
+  engine.phaseTimer = 0.05;
+  for (let i = 0; i < 10; i++) {
+    engine.update(0.04);
+  }
+
+  assert.equal(engine.phase, 'NIGHT', 'Phase must transition smoothly to NIGHT');
+  assert.equal(isPointInForest(player.x, player.y), true, 'Player must remain in the forest with ZERO forced teleport');
+  assert.ok(Math.hypot(player.x - -260, player.y - 620) < 25, 'Player position must stay intact across nightfall');
+  assert.equal(player.roomId, null, 'Player must not be force-assigned a room on nightfall');
+  assert.equal(engine.monster?.blackoutT ?? 0, 0, 'AI Monster must NOT auto-spam sudden blackout at nightfall');
+});
+
+test('3-Sided Forest World & Multi-Gate Nav: North, West, and East wings route cleanly around Mansion', () => {
+  const engine = createTestEngine();
+  const nav = engine.nav;
+  const player = engine.getPlayerSurvivor()!;
+
+  // Verify 3-sided geometry classification
+  assert.equal(getForestWing(360, -240), 'north');
+  assert.equal(getForestWing(-240, 560), 'west');
+  assert.equal(getForestWing(980, 560), 'east');
+  assert.equal(isPointInMansion(360, 640), true);
+  assert.equal(isPointInForest(360, 1400), false, 'South Hell Zone must NOT be treated as forest');
+
+  // Path from Mansion center to West Forest must pass through West Gate corridor
+  const toWest = nav.findPath(Config.CENTER_X, Config.CENTER_Y, -240, 820, engine.rooms, player, false);
+  assert.ok(toWest.length >= 2, 'Path from Mansion to West Wing must succeed');
+  assert.ok(toWest.some((p) => p.x < 0), 'Path must cross cleanly into West Forest');
+
+  // Path from Mansion center to East Forest must pass through East Gate corridor
+  const toEast = nav.findPath(Config.CENTER_X, Config.CENTER_Y, 980, 820, engine.rooms, player, false);
+  assert.ok(toEast.length >= 2, 'Path from Mansion to East Wing must succeed');
+  assert.ok(toEast.some((p) => p.x > Config.WORLD_W), 'Path must cross cleanly into East Forest');
+
+  // Forest loot, crates, emeralds, and shrines span all 3 wings
+  assert.equal(engine.forestShrines.length, 3, 'Must spawn 3 Forest Warding Shrines (North, West, East)');
+  const wings = new Set(engine.forestShrines.map((sh) => sh.wing));
+  assert.deepEqual([...wings].sort(), ['east', 'north', 'west']);
+});
+
+test('Smooth Dusk Lighting, Sawtooth Pacing, 120ms Dodge Buffering, Noise Ripples & Warding Shrines', () => {
+  // 1. Smooth dusk ramp (0 far from nightfall -> ramps over last 6s -> 1.0 during NIGHT)
+  assert.equal(computeDuskNightFactor('PREP', 12), 0);
+  const midDusk = computeDuskNightFactor('PREP', 3);
+  assert.ok(midDusk > 0.2 && midDusk < 0.7, `Expected smooth mid-dusk factor, got ${midDusk}`);
+  assert.equal(computeDuskNightFactor('NIGHT', 20), 1);
+
+  // 2. Sawtooth Night pacing alternates surge and breather
+  const surge = computeSawtoothNightIntensity(3, 1);
+  const breather = computeSawtoothNightIntensity(11, 1);
+  assert.equal(surge.surge, true);
+  assert.equal(breather.surge, false);
+  assert.ok(surge.speedMult > breather.speedMult, 'Surge speedMult must exceed breather speedMult');
+
+  // 3. 120ms Dodge Input Buffering auto-triggers dodge as soon as cooldown expires
+  const engine = createTestEngine();
+  const player = engine.getPlayerSurvivor()!;
+  player.dodgeCd = 0.06; // slightly shorter than DODGE_INPUT_BUFFER_SEC (0.12s)
+  engine.dispatch(player.id, { type: 'dodge' });
+  assert.equal(player.dodgeBufferT, DODGE_INPUT_BUFFER_SEC, 'Early dodge tap must buffer cleanly');
+  for (let i = 0; i < 4; i++) engine.update(0.03);
+  assert.ok((player.dodgeT ?? 0) > 0, 'Buffered dodge must fire automatically once cooldown finishes');
+
+  // 4. Forest Warding Brazier Shrine channeling ignites, awards bounty + speed surge + noise ripple
+  const shrine = engine.forestShrines[0];
+  const cashBefore = player.cash;
+  player.dodgeT = 0;
+  player.moveVelX = 0;
+  player.moveVelY = 0;
+  player.x = shrine.x;
+  player.y = shrine.y;
+  player.vx = 0;
+  player.vy = 0;
+  player.path = [];
+  for (let i = 0; i < 40; i++) engine.update(0.04); // 1.6s > 1.2s channelDur
+  assert.ok(shrine.litT > 0, 'Channeling near Warding Shrine must ignite sanctuary light');
+  assert.ok(player.cash >= cashBefore + SHRINE_BOUNTY_CASH, 'Igniting Warding Shrine must award bounty cash');
+  assert.ok((player.wardSpeedT ?? 0) > 0, 'Igniting Warding Shrine must grant Ward Speed Surge');
+  assert.ok(engine.noiseRipples.length > 0, 'Igniting Warding Shrine must emit an acoustic beacon ripple');
+});
+

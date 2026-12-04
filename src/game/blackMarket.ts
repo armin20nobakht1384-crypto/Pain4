@@ -1,5 +1,6 @@
 import { Config } from './config';
 import type { GridNav } from './nav';
+import { isPointInForest, pickBestTransitionGate } from './worldGeometry';
 import type {
   AudioPort,
   BlackMarketMutateOption,
@@ -119,16 +120,23 @@ export interface MutationHitHooks {
 }
 
 /**
- * Curated deep-woods clearings strictly in the northern half of Cursed Woods (y < -260),
- * spaced cleanly away from all trees and supply crates.
+ * Curated deep-forest clearings spanning ALL 3 wings of the Cursed Forest
+ * (North Whispering Canopy, West Bramble Hollow, East Sunken Glade),
+ * spaced cleanly away from trees, gates, and shrines.
  */
 const DEEP_WOODS_EMERALD_SPOTS: ReadonlyArray<Vec2> = [
-  { x: 240, y: -315 },
-  { x: 480, y: -315 },
-  { x: 360, y: -370 },
-  { x: 185, y: -470 },
-  { x: 535, y: -470 },
-  { x: 360, y: -510 },
+  // North Wing (Whispering Canopy)
+  { x: 215, y: -330 },
+  { x: 505, y: -330 },
+  { x: 360, y: -445 },
+  // West Wing (Bramble Hollow)
+  { x: -375, y: 245 },
+  { x: -365, y: 615 },
+  { x: -345, y: 1055 },
+  // East Wing (Sunken Glade)
+  { x: 1085, y: 245 },
+  { x: 1075, y: 615 },
+  { x: 1055, y: 1055 },
 ];
 
 export function createEmptyBloodBaitState(): BloodBaitState {
@@ -183,47 +191,56 @@ export function rollRandomMutationTrait(
 }
 
 /**
- * Returns the dedicated non-overlapping corner coordinates for each room's
+ * Returns the dedicated non-overlapping corner coordinates for each of the 6 rooms'
  * Ruined Black Market (clear of Bed, Door, and all 6 floor build slots).
  */
 export function getRoomBlackMarketPos(roomId: number): Vec2 {
   const T = Config.TILE;
   switch (roomId) {
-    case 0:
-      return { x: (4.3 + 0.5) * T, y: (2.1 + 0.5) * T };
-    case 1:
-      return { x: (12.7 + 0.5) * T, y: (2.1 + 0.5) * T };
-    case 2:
-      return { x: (4.3 + 0.5) * T, y: (28.5 + 0.5) * T };
-    case 3:
+    case 0: // North-Left (rows 1..8)
+      return { x: (4.35 + 0.5) * T, y: (1.9 + 0.5) * T };
+    case 1: // North-Right (rows 1..8)
+      return { x: (12.65 + 0.5) * T, y: (1.9 + 0.5) * T };
+    case 2: // Mid-Left (rows 10..17)
+      return { x: (4.35 + 0.5) * T, y: (10.9 + 0.5) * T };
+    case 3: // Mid-Right (rows 10..17)
+      return { x: (12.65 + 0.5) * T, y: (10.9 + 0.5) * T };
+    case 4: // South-Left (rows 23..30)
+      return { x: (4.35 + 0.5) * T, y: (28.9 + 0.5) * T };
+    case 5: // South-Right (rows 23..30)
     default:
-      return { x: (12.7 + 0.5) * T, y: (28.5 + 0.5) * T };
+      return { x: (12.65 + 0.5) * T, y: (28.9 + 0.5) * T };
   }
 }
 
 /**
- * Spawns 2–3 glowing Cursed Emeralds in the deeper northern half of the Cursed Woods (y < -260).
+ * Spawns 3–4 glowing Cursed Emeralds distributed across North, West, and East Cursed Forest wings.
  */
 export function spawnCursedEmeralds(
   nextId: () => number,
   rng: () => number = Math.random,
 ): WoodsEmerald[] {
-  const pool = [...DEEP_WOODS_EMERALD_SPOTS];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    const tmp = pool[i];
-    pool[i] = pool[j];
-    pool[j] = tmp;
+  const north = DEEP_WOODS_EMERALD_SPOTS.slice(0, 3);
+  const west = DEEP_WOODS_EMERALD_SPOTS.slice(3, 6);
+  const east = DEEP_WOODS_EMERALD_SPOTS.slice(6, 9);
+
+  // Guarantee at least 1 Emerald in each of the 3 forest wings, plus an optional 4th bonus emerald
+  const picked: Vec2[] = [
+    north[Math.floor(rng() * north.length)],
+    west[Math.floor(rng() * west.length)],
+    east[Math.floor(rng() * east.length)],
+  ];
+  if (Config.WOODS_EMERALD_MAX_COUNT > 3 && rng() < 0.65) {
+    const remaining = DEEP_WOODS_EMERALD_SPOTS.filter((s) => !picked.includes(s));
+    if (remaining.length > 0) {
+      picked.push(remaining[Math.floor(rng() * remaining.length)]);
+    }
   }
 
-  const minCount = Config.WOODS_EMERALD_MIN_COUNT;
-  const maxCount = Config.WOODS_EMERALD_MAX_COUNT;
-  const count = minCount + (rng() < 0.6 && maxCount > minCount ? 1 : 0);
-
-  return pool.slice(0, count).map((spot, idx) => ({
+  return picked.map((spot, idx) => ({
     id: nextId(),
     x: spot.x,
-    y: Math.min(spot.y, Config.WOODS_EMERALD_MAX_Y - 10),
+    y: spot.y,
     collected: false,
     collectAnim: 0,
     pulseSeed: idx * 1.93 + 0.4,
@@ -803,11 +820,12 @@ export function steerMonsterToBaitedRoom(
   const tx = rm.doorBroken ? owner.x : rm.door.outX;
   const ty = rm.doorBroken ? owner.y : rm.door.outY;
 
-  // If Monster is currently out in the Cursed Woods, cross back through the North Gate first
-  if (m.y < 0) {
+  // If Monster is currently out in any wing of the 3-sided Cursed Forest, cross back through the nearest gate
+  if (isPointInForest(m.x, m.y)) {
     cache.path = [];
-    const gdx = Config.WOODS_GATE_X - m.x;
-    const gdy = Config.WOODS_GATE_Y + 24 - m.y;
+    const gate = pickBestTransitionGate(m.x, m.y, tx, ty);
+    const gdx = gate.insideX - m.x;
+    const gdy = gate.insideY - m.y;
     const gd = Math.max(0.001, Math.hypot(gdx, gdy));
     m.vx = gdx / gd;
     m.vy = gdy / gd;

@@ -37,6 +37,15 @@ import {
 } from '../monster/monsterRaceEngine';
 import type { MonsterRaceAbilityId, MonsterRaceId } from '../monster/monsterRaces';
 import type { MonsterSkillId } from '../monster/monsterSkills';
+import {
+  FOREST_GATES,
+  computeSawtoothNightIntensity,
+  getForestWing,
+  getForestZoneFromPos,
+  getGateAtThreshold,
+  isPointInForest,
+  isPointInMansion,
+} from './worldGeometry';
 import type {
   AudioPort,
   BannerTone,
@@ -51,6 +60,7 @@ import type {
   EventFeedTone,
   FloatingText,
   FloorStyle,
+  ForestShrine,
   GameCommand,
   GameMode,
   GamePhase,
@@ -66,6 +76,7 @@ import type {
   NightEventId,
   NightEventState,
   NightfallAlert,
+  NoiseRipple,
   Particle,
   Projectile,
   Role,
@@ -288,19 +299,22 @@ export const SHOTGUN_GEAR_CLOSE_RANGE = 135;
 export const SHOTGUN_GEAR_CLOSE_MULT = 1.25;
 export const SHOTGUN_GEAR_KNOCKBACK = 15;
 
-export const FOREST_ZONE_1_MAX_DEPTH = 186; // y in [-186, 0]   (Zone 1: Near castle)
-export const FOREST_ZONE_2_MAX_DEPTH = 373; // y in [-373, -186) (Zone 2: Mid forest)
+export const FOREST_ZONE_1_MAX_DEPTH = 170;
+export const FOREST_ZONE_2_MAX_DEPTH = 345;
 export const WOODEN_CRATE_MAX_HP = 20;      // 2 standard hits (10 dmg) OR 1 shotgun blast (20 dmg)
 export const SILVER_CRATE_MAX_HP = 100;     // 5 shotgun blasts (20 dmg each)
 export const STANDARD_CRATE_HIT_DMG = 10;
 export const SHOTGUN_CRATE_BLAST_DMG = 20;
-export const SILVER_CRATE_COUNT = 6;
+export const SILVER_CRATE_COUNT = 9;        // Distributed across North, West, and East wings
+export const DODGE_INPUT_BUFFER_SEC = 0.12;
+export const SHRINE_LIT_DURATION_SEC = 22;
+export const SHRINE_COOLDOWN_SEC = 20;
+export const SHRINE_CHANNEL_SEC = 1.2;
+export const SHRINE_BOUNTY_CASH = 55;
+export const SHRINE_LIGHT_RADIUS = 175;
 
-export function getForestZone(_x: number, y: number): ForestZone {
-  const depth = Math.max(0, -y);
-  if (depth <= FOREST_ZONE_1_MAX_DEPTH) return 1;
-  if (depth <= FOREST_ZONE_2_MAX_DEPTH) return 2;
-  return 3;
+export function getForestZone(x: number, y: number): ForestZone {
+  return getForestZoneFromPos(x, y);
 }
 
 function rollIntInclusive(min: number, max: number, rng: () => number): number {
@@ -405,8 +419,12 @@ export class GameEngine implements WorldView {
   perfectDodgeFlash = 0;
   private dayWarnSent = false;
   private extractionWarnSent = false;
-  private doorFeedCd: number[] = [0, 0, 0, 0];
+  private doorFeedCd: number[] = [0, 0, 0, 0, 0, 0];
   private nextWoodsEntityId = 1;
+  private nextNoiseRippleId = 1;
+  private sawtoothWasSurge = false;
+  private distantGrowlCd = 0;
+  lastNoiseAlert: { x: number; y: number; timer: number } | null = null;
   selectedDrawerTarget: DrawerTarget | null = null;
   previewBuildKind: BuildingKind | null = null;
 
@@ -417,6 +435,8 @@ export class GameEngine implements WorldView {
   lootCrates: LootCrate[] = [];
   forestCrates: ForestCrate[] = [];
   forestPickups: ForestPickup[] = [];
+  noiseRipples: NoiseRipple[] = [];
+  forestShrines: ForestShrine[] = [];
   deathEmeralds: DeathEmeraldDrop[] = [];
   monsterEmeralds = 0;
   woodsEmeralds: WoodsEmerald[] = [];
@@ -757,14 +777,20 @@ export class GameEngine implements WorldView {
     this.perfectDodgeFlash = 0;
     this.dayWarnSent = false;
     this.extractionWarnSent = false;
-    this.doorFeedCd = [0, 0, 0, 0];
+    this.doorFeedCd = [0, 0, 0, 0, 0, 0];
     this.nextWoodsEntityId = 1;
+    this.nextNoiseRippleId = 1;
+    this.sawtoothWasSurge = false;
+    this.distantGrowlCd = 0;
+    this.lastNoiseAlert = null;
     this.selectedDrawerTarget = null;
     this.previewBuildKind = null;
 
     this.rooms = this.createRooms();
     this.woodsTrees = this.createWoodsTrees();
     this.nav.setWoodsTrees(this.woodsTrees);
+    this.forestShrines = this.createForestShrines();
+    this.noiseRipples = [];
     this.lootCrates = [];
     this.forestCrates = [];
     this.forestPickups = [];
@@ -841,59 +867,164 @@ export class GameEngine implements WorldView {
     };
   }
 
-  private createWoodsTrees(): WoodsTree[] {
-    // Clean, atmospheric tree clusters leaving generous clearings for the Woods Gate (360, 0) & loot paths
-    const layout: Array<[number, number, number, number, number]> = [
-      // Outer west treeline
-      [-28, -82, 16, 36, 0],
-      [-36, -240, 17, 40, 1],
-      [-22, -410, 16, 38, 2],
-      // Outer east treeline
-      [748, -82, 16, 36, 1],
-      [756, -245, 17, 40, 2],
-      [742, -415, 16, 38, 0],
-      // North perimeter treeline
-      [85, -512, 17, 40, 2],
-      [245, -522, 16, 38, 0],
-      [475, -522, 16, 38, 1],
-      [635, -512, 17, 40, 2],
-      // Interior forest groves (clean circular collision obstacles)
-      [125, -130, 15, 34, 0],
-      [235, -210, 15, 36, 1],
-      [95, -325, 16, 38, 2],
-      [595, -130, 15, 34, 1],
-      [485, -210, 15, 36, 2],
-      [625, -325, 16, 38, 0],
-      [360, -295, 16, 38, 1],
-      [360, -455, 15, 34, 0],
+  private createForestShrines(): ForestShrine[] {
+    return [
+      {
+        id: 1,
+        wing: 'north',
+        name: 'Canopy Brazier',
+        x: 360,
+        y: -255,
+        radius: 34,
+        litT: 0,
+        maxLitT: SHRINE_LIT_DURATION_SEC,
+        cooldownT: 0,
+        channelT: 0,
+        channelDur: SHRINE_CHANNEL_SEC,
+        pulseSeed: 0.4,
+      },
+      {
+        id: 2,
+        wing: 'west',
+        name: 'Bramble Brazier',
+        x: -255,
+        y: 560,
+        radius: 34,
+        litT: 0,
+        maxLitT: SHRINE_LIT_DURATION_SEC,
+        cooldownT: 0,
+        channelT: 0,
+        channelDur: SHRINE_CHANNEL_SEC,
+        pulseSeed: 2.1,
+      },
+      {
+        id: 3,
+        wing: 'east',
+        name: 'Glade Brazier',
+        x: 975,
+        y: 560,
+        radius: 34,
+        litT: 0,
+        maxLitT: SHRINE_LIT_DURATION_SEC,
+        cooldownT: 0,
+        channelT: 0,
+        channelDur: SHRINE_CHANNEL_SEC,
+        pulseSeed: 4.3,
+      },
     ];
-    return layout.map(([x, y, r, canopyR, variant], idx) => ({
+  }
+
+  /**
+   * Emits an expanding acoustic ripple on the Canvas floor that alerts nearby woodland zombies
+   * and (during NIGHT) draws the AI Monster's attention toward loud free-roaming activity.
+   */
+  emitNoiseRipple(x: number, y: number, loudness: number, col = '#38bdf8', _sourceId?: string): void {
+    if (this.noiseRipples.length >= 16) {
+      this.noiseRipples.shift();
+    }
+    this.noiseRipples.push({
+      id: this.nextNoiseRippleId++,
+      x,
+      y,
+      r: 12,
+      maxR: Math.min(240, loudness * 0.65),
+      life: 0.95,
+      maxLife: 0.95,
+      loudness,
+      col,
+    });
+    if (isPointInForest(x, y) && loudness >= 210) {
+      this.lastNoiseAlert = { x, y, timer: 4.5 };
+    }
+  }
+
+  private createWoodsTrees(): WoodsTree[] {
+    // Three distinct wing layouts leaving wide, zero-stuck mouths at North (360,0), West (0,820), and East (720,820)
+    const layout: Array<[number, number, number, number, number, 'north' | 'west' | 'east']> = [
+      // === NORTH WING: Whispering Canopy (Balanced pine hunting lanes + deep emerald clearings) ===
+      [95, -468, 17, 40, 2, 'north'],
+      [255, -482, 16, 38, 0, 'north'],
+      [465, -482, 16, 38, 1, 'north'],
+      [625, -468, 17, 40, 2, 'north'],
+      [130, -140, 15, 34, 0, 'north'],
+      [230, -230, 15, 36, 1, 'north'],
+      [105, -335, 16, 38, 2, 'north'],
+      [590, -140, 15, 34, 1, 'north'],
+      [490, -230, 15, 36, 2, 'north'],
+      [615, -335, 16, 38, 0, 'north'],
+      [360, -395, 16, 38, 1, 'north'],
+      // NW & NE wraparound corner groves (wide enough to kite smoothly between wings)
+      [-235, -365, 17, 40, 2, 'north'],
+      [-390, -225, 16, 38, 0, 'north'],
+      [-185, -165, 15, 34, 1, 'north'],
+      [955, -365, 17, 40, 0, 'north'],
+      [1110, -225, 16, 38, 1, 'north'],
+      [905, -165, 15, 34, 2, 'north'],
+
+      // === WEST WING: Bramble Hollow (Tighter ambush pockets, winding escape alleys, high crate density) ===
+      [-460, 80, 17, 40, 1, 'west'],
+      [-455, 340, 16, 38, 2, 'west'],
+      [-465, 650, 17, 40, 0, 'west'],
+      [-455, 960, 16, 38, 1, 'west'],
+      [-155, 130, 16, 36, 2, 'west'],
+      [-310, 215, 16, 38, 0, 'west'],
+      [-150, 395, 15, 35, 1, 'west'],
+      [-335, 445, 15, 36, 2, 'west'],
+      [-165, 685, 16, 36, 0, 'west'],
+      [-335, 765, 16, 38, 1, 'west'],
+      [-205, 965, 15, 35, 2, 'west'],
+      [-355, 1125, 16, 38, 0, 'west'],
+      [-125, 1140, 15, 34, 1, 'west'],
+
+      // === EAST WING: Sunken Glade (Open kiting meadows framed by perimeter birch clusters) ===
+      [1180, 80, 17, 40, 0, 'east'],
+      [1175, 350, 16, 38, 1, 'east'],
+      [1185, 660, 17, 40, 2, 'east'],
+      [1175, 970, 16, 38, 0, 'east'],
+      [885, 145, 15, 35, 1, 'east'],
+      [1055, 225, 16, 38, 2, 'east'],
+      [865, 425, 15, 34, 0, 'east'],
+      [1085, 480, 15, 36, 1, 'east'],
+      [895, 705, 15, 35, 2, 'east'],
+      [1065, 815, 16, 38, 0, 'east'],
+      [935, 1025, 15, 36, 1, 'east'],
+      [1095, 1140, 16, 38, 2, 'east'],
+    ];
+    return layout.map(([x, y, r, canopyR, variant, wing], idx) => ({
       id: idx + 1,
       x,
       y,
       r,
       canopyR,
       variant,
+      wing,
     }));
   }
 
   /**
-   * Spawns a fresh wave of 4-6 glowing Supply Crates and 5-8 weak Woodland Zombies (Crawlers)
-   * across the Cursed Woods. Strictly caps active zombies at Config.WOODS_MAX_ZOMBIES (8).
+   * Spawns a fresh wave of glowing Supply Crates, Breakable Wooden/Silver Crates, Cursed Emeralds,
+   * and Woodland Zombies across ALL 3 wings of the Cursed Forest (North, West, East).
    */
   spawnWoodsWave(): void {
-    // 5 well-placed Supply Crates (3 standard near/mid-woods + 2 deeper rare stashes)
+    // 9 Supply Crates distributed across all 3 wings with distinct risk/reward personalities
     const crateSpots: Array<{
       x: number;
       y: number;
       kind: 'cash' | 'gold_stash' | 'free_door';
       value: number;
     }> = [
+      // North Wing (Whispering Canopy)
       { x: 220, y: -110, kind: 'cash', value: 45 },
       { x: 505, y: -115, kind: 'cash', value: 55 },
-      { x: 360, y: -195, kind: 'cash', value: 75 },
-      { x: 135, y: -435, kind: 'gold_stash', value: 120 },
-      { x: 585, y: -435, kind: 'free_door', value: 100 },
+      { x: 145, y: -420, kind: 'gold_stash', value: 120 },
+      { x: 585, y: -420, kind: 'free_door', value: 100 },
+      // West Wing (Bramble Hollow — high-density ambush loot)
+      { x: -165, y: 820, kind: 'cash', value: 55 },
+      { x: -340, y: 345, kind: 'gold_stash', value: 130 },
+      { x: -245, y: 1085, kind: 'cash', value: 75 },
+      // East Wing (Sunken Glade — open kiting rewards)
+      { x: 885, y: 820, kind: 'cash', value: 55 },
+      { x: 1045, y: 355, kind: 'free_door', value: 105 },
     ];
 
     this.lootCrates = crateSpots.map((sp, idx) => ({
@@ -907,10 +1038,10 @@ export class GameEngine implements WorldView {
       pulseSeed: idx * 1.37,
     }));
 
-    // Spawn 2–3 glowing Cursed Emeralds in the deeper northern half of Cursed Woods (y < -260)
+    // Spawn 3–4 glowing Cursed Emeralds across North, West, and East deep forest clearings
     this.woodsEmeralds = spawnCursedEmeralds(() => this.nextWoodsEntityId++);
 
-    // Spawn 3-Zone Breakable Wooden Crates (3 per zone) + exactly 6 random Silver Crates across entire forest
+    // Spawn Breakable Wooden & Silver Crates across all 3 wings & distance zones
     this.spawnForestCrates();
 
     // Keep surviving zombies & prune dead entries cleanly
@@ -926,13 +1057,21 @@ export class GameEngine implements WorldView {
       if (!this.raidZombies.has(this.zombies[i].id)) ambientWoodsCount++;
     }
     const guardSpots: Array<[number, number]> = [
-      [180, -255],
-      [540, -255],
-      [270, -355],
-      [450, -355],
-      [145, -395],
-      [575, -395],
-      [355, -385],
+      // North Wing (4)
+      [185, -265],
+      [535, -265],
+      [275, -365],
+      [445, -365],
+      // West Wing (4)
+      [-235, 310],
+      [-375, 560],
+      [-215, 725],
+      [-325, 985],
+      // East Wing (4)
+      [955, 310],
+      [1095, 560],
+      [945, 725],
+      [1045, 985],
     ];
     for (
       let i = 0;
@@ -942,7 +1081,7 @@ export class GameEngine implements WorldView {
       i++
     ) {
       const [gx, gy] = guardSpots[i];
-      const occupied = this.zombies.some((z) => Math.hypot(z.x - gx, z.y - gy) < 42);
+      const occupied = this.zombies.some((z) => Math.hypot(z.x - gx, z.y - gy) < 44);
       if (occupied) continue;
       this.zombies.push({
         id: this.nextWoodsEntityId++,
@@ -1057,14 +1196,24 @@ export class GameEngine implements WorldView {
           : ranked[1 + ((i - topTargetCount) % (ranked.length - 1))];
       const rm = targetEntry.room;
 
-      // Spread spawn points cleanly inside southern Cursed Woods approaching the Woods Gate
-      const colSpread = ((i % 5) - 2) * 52 + (Math.random() - 0.5) * 16;
-      const rowOffset = Math.floor(i / 5) * 54 + Math.random() * 24;
-      const sx = Math.max(
-        Config.WOODS_MIN_X + 36,
-        Math.min(Config.WOODS_MAX_X - 36, Config.WOODS_GATE_X + colSpread),
-      );
-      const sy = Math.max(Config.WOODS_MIN_Y + 42, -72 - rowOffset);
+      // Distribute Day 3+ Raid Zombies across all 3 Forest Gates (North, West, East) for dramatic multi-front tension!
+      const gate = FOREST_GATES[i % FOREST_GATES.length];
+      const lateral = (((Math.floor(i / 3) % 3) - 1) * 44) + (Math.random() - 0.5) * 14;
+      const setback = 68 + Math.floor(i / 3) * 34 + Math.random() * 18;
+      let sx = gate.outsideX;
+      let sy = gate.outsideY;
+      if (gate.id === 'north') {
+        sx = gate.x + lateral;
+        sy = -setback;
+      } else if (gate.id === 'west') {
+        sx = -setback;
+        sy = gate.y + lateral;
+      } else {
+        sx = Config.WORLD_W + setback;
+        sy = gate.y + lateral;
+      }
+      sx = Math.max(Config.WOODS_MIN_X + 36, Math.min(Config.WOODS_MAX_X - 36, sx));
+      sy = Math.max(Config.WOODS_MIN_Y + 42, Math.min(Config.WOODS_FLANK_MAX_Y - 42, sy));
 
       const id = this.nextWoodsEntityId++;
       const z: WoodlandZombie = {
@@ -1132,17 +1281,32 @@ export class GameEngine implements WorldView {
     placed: readonly ForestCrate[],
     minCrateGap: number,
   ): boolean {
+    if (!isPointInForest(x, y)) return false;
     if (
-      x < Config.WOODS_MIN_X + 34 ||
-      x > Config.WOODS_MAX_X - 34 ||
-      y < Config.WOODS_MIN_Y + 34 ||
-      y > Config.WOODS_MAX_Y - 38
+      x < Config.WOODS_MIN_X + 36 ||
+      x > Config.WOODS_MAX_X - 36 ||
+      y < Config.WOODS_MIN_Y + 36 ||
+      y > Config.WOODS_FLANK_MAX_Y - 38
     ) {
       return false;
     }
-    // Keep the immediate Woods Gate mouth clear
-    if (Math.hypot(x - Config.WOODS_GATE_X, y + 18) < 54) {
+    // Keep a generous 28px buffer outside the Mansion exterior walls
+    if (x > -28 && x < Config.WORLD_W + 28 && y > -32 && y < Config.WORLD_H + 20) {
       return false;
+    }
+    // Keep all 3 Forest Gate mouths clear
+    for (let i = 0; i < FOREST_GATES.length; i++) {
+      const g = FOREST_GATES[i];
+      if (Math.hypot(x - g.outsideX, y - g.outsideY) < 62) {
+        return false;
+      }
+    }
+    // Keep all 3 Warding Shrines clear
+    for (let i = 0; i < this.forestShrines.length; i++) {
+      const sh = this.forestShrines[i];
+      if (Math.hypot(x - sh.x, y - sh.y) < sh.radius + 36) {
+        return false;
+      }
     }
     // Clear of circular tree trunks
     for (let i = 0; i < this.woodsTrees.length; i++) {
@@ -1151,10 +1315,10 @@ export class GameEngine implements WorldView {
         return false;
       }
     }
-    // Clear of legacy supply crate clearings
+    // Clear of supply crate clearings
     for (let i = 0; i < this.lootCrates.length; i++) {
       const lc = this.lootCrates[i];
-      if (Math.hypot(x - lc.x, y - lc.y) < 58) {
+      if (Math.hypot(x - lc.x, y - lc.y) < 52) {
         return false;
       }
     }
@@ -1167,23 +1331,22 @@ export class GameEngine implements WorldView {
     return true;
   }
 
-  private pickValidForestPoint(
+  private pickValidWingPoint(
     placed: readonly ForestCrate[],
+    minX: number,
+    maxX: number,
     minY: number,
     maxY: number,
     minCrateGap: number,
   ): { x: number; y: number } {
-    const minX = Config.WOODS_MIN_X + 36;
-    const maxX = Config.WOODS_MAX_X - 36;
-    for (let attempt = 0; attempt < 260; attempt++) {
+    for (let attempt = 0; attempt < 220; attempt++) {
       const x = minX + Math.random() * (maxX - minX);
       const y = minY + Math.random() * (maxY - minY);
       if (this.isValidForestCratePoint(x, y, placed, minCrateGap)) {
         return { x: Math.round(x), y: Math.round(y) };
       }
     }
-    // Deterministic fallback grid scan so exact crate counts are always guaranteed
-    for (let gy = Math.ceil(minY / 36) * 36; gy <= maxY; gy += 36) {
+    for (let gy = Math.ceil(minY / 42) * 42; gy <= maxY; gy += 42) {
       for (let gx = Math.ceil(minX / 44) * 44; gx <= maxX; gx += 44) {
         if (this.isValidForestCratePoint(gx, gy, placed, 34)) {
           return { x: gx, y: gy };
@@ -1196,47 +1359,48 @@ export class GameEngine implements WorldView {
   private spawnForestCrates(): void {
     const crates: ForestCrate[] = [];
 
-    // 1. Spawn exactly 6 Silver Crates at completely random valid points across the ENTIRE forest (Zones 1-3)
-    const fullMinY = Config.WOODS_MIN_Y + 36;
-    const fullMaxY = Config.WOODS_MAX_Y - 40;
-    for (let i = 0; i < SILVER_CRATE_COUNT; i++) {
-      const pt = this.pickValidForestPoint(crates, fullMinY, fullMaxY, 54);
-      crates.push({
-        id: this.nextWoodsEntityId++,
-        x: pt.x,
-        y: pt.y,
-        radius: 17,
-        tier: 'silver',
-        zone: getForestZone(pt.x, pt.y),
-        hp: SILVER_CRATE_MAX_HP,
-        maxHp: SILVER_CRATE_MAX_HP,
-        broken: false,
-        hitT: 0,
-        pulseSeed: i * 1.13,
-      });
-    }
-
-    // 2. Spawn 9 Wooden Crates evenly across the 3 distance zones (3 Near, 3 Mid, 3 Deep)
-    const zoneBands: Array<[ForestZone, number, number]> = [
-      [1, -FOREST_ZONE_1_MAX_DEPTH + 10, -42],
-      [2, -FOREST_ZONE_2_MAX_DEPTH + 10, -FOREST_ZONE_1_MAX_DEPTH - 10],
-      [3, Config.WOODS_MIN_Y + 36, -FOREST_ZONE_2_MAX_DEPTH - 10],
+    // 3 Forest Wings: [minX, maxX, minY, maxY, silverCount, woodenCount]
+    // West Wing (Bramble Hollow) has extra crate density for greedy ambush runs
+    const wingSpecs: Array<[number, number, number, number, number, number]> = [
+      // North Wing (Whispering Canopy)
+      [Config.WOODS_MIN_X + 60, Config.WOODS_MAX_X - 60, Config.WOODS_MIN_Y + 42, -44, 3, 5],
+      // West Wing (Bramble Hollow — tighter lanes, richer stash density)
+      [Config.WOODS_MIN_X + 44, -44, 36, Config.WOODS_FLANK_MAX_Y - 44, 4, 6],
+      // East Wing (Sunken Glade — open kiting meadows)
+      [Config.WORLD_W + 44, Config.WOODS_MAX_X - 44, 36, Config.WOODS_FLANK_MAX_Y - 44, 2, 5],
     ];
-    for (const [zone, bandMinY, bandMaxY] of zoneBands) {
-      for (let n = 0; n < 3; n++) {
-        const pt = this.pickValidForestPoint(crates, bandMinY, bandMaxY, 46);
+
+    for (const [minX, maxX, minY, maxY, silverCount, woodenCount] of wingSpecs) {
+      for (let i = 0; i < silverCount; i++) {
+        const pt = this.pickValidWingPoint(crates, minX, maxX, minY, maxY, 56);
+        crates.push({
+          id: this.nextWoodsEntityId++,
+          x: pt.x,
+          y: pt.y,
+          radius: 17,
+          tier: 'silver',
+          zone: getForestZone(pt.x, pt.y),
+          hp: SILVER_CRATE_MAX_HP,
+          maxHp: SILVER_CRATE_MAX_HP,
+          broken: false,
+          hitT: 0,
+          pulseSeed: crates.length * 1.13,
+        });
+      }
+      for (let i = 0; i < woodenCount; i++) {
+        const pt = this.pickValidWingPoint(crates, minX, maxX, minY, maxY, 46);
         crates.push({
           id: this.nextWoodsEntityId++,
           x: pt.x,
           y: pt.y,
           radius: 14,
           tier: 'wooden',
-          zone,
+          zone: getForestZone(pt.x, pt.y),
           hp: WOODEN_CRATE_MAX_HP,
           maxHp: WOODEN_CRATE_MAX_HP,
           broken: false,
           hitT: 0,
-          pulseSeed: (zone * 3 + n) * 0.91,
+          pulseSeed: crates.length * 0.91,
         });
       }
     }
@@ -1246,6 +1410,8 @@ export class GameEngine implements WorldView {
 
   private createRooms(): Room[] {
     const T = Config.TILE;
+    // 6 equal 5x8 Survivor Rooms (North 0/1, Mid 2/3, South 4/5) flanking the central vertical corridor
+    // with the Grand West-East Forest Corridor at rows 19..21 between Mid & South tiers.
     const defs: Array<{
       id: number;
       side: 'left' | 'right';
@@ -1267,18 +1433,18 @@ export class GameEngine implements WorldView {
         c1: 1,
         r1: 1,
         c2: 5,
-        r2: 12,
+        r2: 8,
         doorCol: 6,
-        doorRows: [8, 9],
-        attackTile: { c: 7, r: 8.5 },
-        bedTile: { c: 2, r: 4.3 },
+        doorRows: [4, 5],
+        attackTile: { c: 7, r: 4.5 },
+        bedTile: { c: 2, r: 2.0 },
         slotTiles: [
-          [2, 6.5],
-          [4, 6.5],
-          [2, 8.6],
-          [4, 8.6],
-          [2, 10.7],
-          [4, 10.7],
+          [2, 3.8],
+          [4, 3.8],
+          [2, 5.5],
+          [4, 5.5],
+          [2, 7.2],
+          [4, 7.2],
         ],
       },
       {
@@ -1288,60 +1454,102 @@ export class GameEngine implements WorldView {
         c1: 12,
         r1: 1,
         c2: 16,
-        r2: 12,
+        r2: 8,
         doorCol: 11,
-        doorRows: [8, 9],
-        attackTile: { c: 10, r: 8.5 },
-        bedTile: { c: 15, r: 4.3 },
+        doorRows: [4, 5],
+        attackTile: { c: 10, r: 4.5 },
+        bedTile: { c: 15, r: 2.0 },
         slotTiles: [
-          [13, 6.5],
-          [15, 6.5],
-          [13, 8.6],
-          [15, 8.6],
-          [13, 10.7],
-          [15, 10.7],
+          [13, 3.8],
+          [15, 3.8],
+          [13, 5.5],
+          [15, 5.5],
+          [13, 7.2],
+          [15, 7.2],
         ],
       },
       {
         id: 2,
         side: 'left',
-        floor: 'terra',
+        floor: 'slate',
         c1: 1,
-        r1: 19,
+        r1: 10,
         c2: 5,
-        r2: 30,
+        r2: 17,
         doorCol: 6,
-        doorRows: [22, 23],
-        attackTile: { c: 7, r: 22.5 },
-        bedTile: { c: 2, r: 26.8 },
+        doorRows: [13, 14],
+        attackTile: { c: 7, r: 13.5 },
+        bedTile: { c: 2, r: 11.0 },
         slotTiles: [
-          [2, 20.6],
-          [4, 20.6],
-          [2, 22.6],
-          [4, 22.6],
-          [2, 24.6],
-          [4, 24.6],
+          [2, 12.8],
+          [4, 12.8],
+          [2, 14.5],
+          [4, 14.5],
+          [2, 16.2],
+          [4, 16.2],
         ],
       },
       {
         id: 3,
         side: 'right',
+        floor: 'velvet',
+        c1: 12,
+        r1: 10,
+        c2: 16,
+        r2: 17,
+        doorCol: 11,
+        doorRows: [13, 14],
+        attackTile: { c: 10, r: 13.5 },
+        bedTile: { c: 15, r: 11.0 },
+        slotTiles: [
+          [13, 12.8],
+          [15, 12.8],
+          [13, 14.5],
+          [15, 14.5],
+          [13, 16.2],
+          [15, 16.2],
+        ],
+      },
+      {
+        id: 4,
+        side: 'left',
+        floor: 'terra',
+        c1: 1,
+        r1: 23,
+        c2: 5,
+        r2: 30,
+        doorCol: 6,
+        doorRows: [26, 27],
+        attackTile: { c: 7, r: 26.5 },
+        bedTile: { c: 2, r: 28.9 },
+        slotTiles: [
+          [2, 23.9],
+          [4, 23.9],
+          [2, 25.5],
+          [4, 25.5],
+          [2, 27.1],
+          [4, 27.1],
+        ],
+      },
+      {
+        id: 5,
+        side: 'right',
         floor: 'rug',
         c1: 12,
-        r1: 19,
+        r1: 23,
         c2: 16,
         r2: 30,
         doorCol: 11,
-        doorRows: [22, 23],
-        attackTile: { c: 10, r: 22.5 },
-        bedTile: { c: 15, r: 26.8 },
+        doorRows: [26, 27],
+        attackTile: { c: 10, r: 26.5 },
+        bedTile: { c: 15, r: 28.9 },
         slotTiles: [
-          [13, 20.6],
-          [15, 20.6],
-          [13, 22.6],
-          [15, 22.6],
-          [13, 24.6],
-          [15, 24.6],
+          [13, 23.9],
+          [15, 23.9],
+          [13, 25.5],
+          [15, 25.5],
+          [13, 27.1],
+          [15, 27.1],
         ],
       },
     ];
@@ -2014,7 +2222,7 @@ export class GameEngine implements WorldView {
     const nextBed = room ? Config.BEDS[room.bedLv + 1] : Config.BEDS[1];
     const nextGun = pSurv ? Config.GUNS[pSurv.gunLv + 1] : undefined;
 
-    const inWoods = Boolean(pSurv && pSurv.y < 0);
+    const inWoods = Boolean(pSurv && isPointInForest(pSurv.x, pSurv.y));
     const extractionPanic = Boolean(
       pSurv &&
         pSurv.alive &&
@@ -2423,8 +2631,8 @@ export class GameEngine implements WorldView {
       case 'toggleHunt':
         if (s.stunT > 0) return;
         if (!r) return;
-        // One-tap Return Home shortcut when currently out in the Cursed Woods
-        if (s.y < 0 && !s.isHunting) {
+        // One-tap Return Home shortcut when currently out in any wing of the Cursed Forest
+        if (isPointInForest(s.x, s.y) && !s.isHunting) {
           s.isSleeping = false;
           s.claimRoomId = r.id;
           s.path = this.nav.findPath(s.x, s.y, r.bed.x, r.bed.y, this.rooms, s, false);
@@ -2498,13 +2706,16 @@ export class GameEngine implements WorldView {
         break;
       }
       case 'fireShotgun': {
-        if (!this.tryFireShotgun(s, true) && s.gunLv === 0 && !this.inOwnRoom(s) && s.y < 20) {
+        if (!this.tryFireShotgun(s, true) && s.gunLv === 0 && !this.inOwnRoom(s) && isPointInForest(s.x, s.y)) {
           this.tryFireStandardCrateShot(s, true);
         }
         break;
       }
       case 'dodge': {
-        this.triggerSurvivorDodge(s);
+        if (!this.triggerSurvivorDodge(s)) {
+          // 120ms responsive input buffer so early taps right before cooldown finishes still fire crisply
+          s.dodgeBufferT = DODGE_INPUT_BUFFER_SEC;
+        }
         break;
       }
       case 'selectContract': {
@@ -2572,7 +2783,7 @@ export class GameEngine implements WorldView {
       const frac = s / steps;
       const sx = x1 + (x2 - x1) * frac;
       const sy = y1 + (y2 - y1) * frac;
-      if (sy < 0) continue;
+      if (!isPointInMansion(sx, sy)) continue;
       const c = Math.floor(sx / T);
       const r = Math.floor(sy / T);
       if (
@@ -2621,7 +2832,7 @@ export class GameEngine implements WorldView {
       const frac = s / steps;
       const sx = x1 + (x2 - x1) * frac;
       const sy = y1 + (y2 - y1) * frac;
-      if (sy < 0) return false;
+      if (!isPointInMansion(sx, sy)) return false;
       const c = Math.floor(sx / T);
       const r = Math.floor(sy / T);
       if (
@@ -2647,7 +2858,7 @@ export class GameEngine implements WorldView {
     if (this.inRoom(tx, ty, r)) {
       return true;
     }
-    if (ty < 0) return false;
+    if (!isPointInMansion(tx, ty)) return false;
 
     for (let ri = 0; ri < this.rooms.length; ri++) {
       const other = this.rooms[ri];
@@ -2777,7 +2988,7 @@ export class GameEngine implements WorldView {
   }
 
   private tryFireStandardCrateShot(s: Survivor, manual: boolean): boolean {
-    if (!s.alive || s.shootCd > 0 || s.stunT > 0 || s.isSleeping || this.inOwnRoom(s) || s.y > 18) {
+    if (!s.alive || s.shootCd > 0 || s.stunT > 0 || s.isSleeping || this.inOwnRoom(s) || !isPointInForest(s.x, s.y)) {
       return false;
     }
     const ox = s.x + s.facing * 10;
@@ -2878,6 +3089,9 @@ export class GameEngine implements WorldView {
     if (s.isPlayer) {
       this.audio.play('turret', manual ? 0.72 : 0.55);
       if (manual) this.shake = Math.max(this.shake, 1.4);
+    }
+    if (isPointInForest(ox, oy)) {
+      this.emitNoiseRipple(ox, oy, 230, '#fb7185', s.id);
     }
     this.spawnParticles(ox + Math.cos(ang) * 10, oy + Math.sin(ang) * 10, '#fda4af', 3, 95);
   }
@@ -3174,6 +3388,9 @@ export class GameEngine implements WorldView {
       this.audio.play('shotgun');
       if (manual) this.shake = Math.max(this.shake, 3.2);
     }
+    if (isPointInForest(ox, oy)) {
+      this.emitNoiseRipple(ox, oy, 290, perfectEmpower ? '#38bdf8' : '#fbbf24', s.id);
+    }
     this.spawnParticles(
       ox + Math.cos(baseAng) * 10,
       oy + Math.sin(baseAng) * 10,
@@ -3270,6 +3487,16 @@ export class GameEngine implements WorldView {
         110,
       );
       this.spillForestCrateLoot(crate);
+      this.emitNoiseRipple(
+        crate.x,
+        crate.y,
+        crate.tier === 'silver' ? 280 : 195,
+        crate.tier === 'silver' ? '#38bdf8' : '#fbbf24',
+        shooterId,
+      );
+      if (isPlayerShot) {
+        this.audio.play('noiseRipple', 0.45);
+      }
       return true;
     }
     return false;
@@ -3732,8 +3959,9 @@ export class GameEngine implements WorldView {
     return Math.abs(wx - rm.door.x) <= halfW && Math.abs(wy - rm.door.y) <= halfH;
   }
 
-  private triggerSurvivorDodge(s: Survivor): void {
-    if (!s.alive || s.stunT > 0 || (s.dodgeCd ?? 0) > 0 || (s.dodgeT ?? 0) > 0) return;
+  private triggerSurvivorDodge(s: Survivor): boolean {
+    if (!s.alive || s.stunT > 0 || (s.dodgeCd ?? 0) > 0 || (s.dodgeT ?? 0) > 0) return false;
+    s.dodgeBufferT = 0;
 
     // Determine snappy dodge vector (movement input > away from nearest attacker > aimAngle)
     let dx = s.vx;
@@ -3823,6 +4051,7 @@ export class GameEngine implements WorldView {
     if (perfectThreatX !== null && perfectThreatY !== null && s.isPlayer) {
       this.triggerPerfectDodge('survivor', perfectThreatX, perfectThreatY);
     }
+    return true;
   }
 
   private triggerMonsterDodge(m: Monster): void {
@@ -4635,63 +4864,49 @@ export class GameEngine implements WorldView {
       return;
     }
 
-    // 10-second Extraction Panic warning when outside room in the woods before Nightfall
+    // 10-second Dusk Warning when roaming outside before Nightfall (no forced recall!)
     if ((this.phase === 'PREP' || this.phase === 'DAY') && this.phaseTimer <= Config.EXTRACTION_PANIC_SEC) {
       const pSurv = this.getPlayerSurvivor();
       if (
         pSurv &&
         pSurv.alive &&
         !this.inOwnRoom(pSurv) &&
-        (pSurv.y < 0 || pSurv.roomId !== null) &&
+        (isPointInForest(pSurv.x, pSurv.y) || pSurv.roomId !== null) &&
         !this.extractionWarnSent
       ) {
         this.extractionWarnSent = true;
-        this.onBanner?.('NIGHT IN 10s — GET TO YOUR ROOM!', 'night');
+        // Live countdown is already rendered by the HUD's extractionPanic pill — avoid stacked duplicate banners.
       }
     }
 
     if (this.phase === 'DAY' && this.phaseTimer <= 7 && !this.dayWarnSent) {
       this.dayWarnSent = true;
       if (!this.extractionWarnSent) {
-        this.onBanner?.('SUNSET IN 7s — RETURN TO ROOMS!', 'night');
+        this.onBanner?.('DUSK IN 7s — SHELTER OR RISK THE NIGHT!', 'night');
       }
     }
 
     if (this.phaseTimer <= 0) {
       this.supplyDropSpawnedThisPhase = false;
       if (this.phase === 'PREP') {
-        // Ensure any survivor who hasn't claimed a room by Prep end is safely assigned an unclaimed room
-        for (let si = 0; si < this.survivors.length; si++) {
-          const sv = this.survivors[si];
-          if (!sv.alive || sv.roomId !== null) continue;
-          const targetRm =
-            (sv.claimRoomId !== null &&
-            this.rooms[sv.claimRoomId] &&
-            this.rooms[sv.claimRoomId].ownerId === null
-              ? this.rooms[sv.claimRoomId]
-              : this.rooms.find((rm) => rm.ownerId === null)) ?? null;
-          if (targetRm) {
-            this.claimRoomForSurvivor(sv, targetRm);
-            sv.x = targetRm.bed.x;
-            sv.y = targetRm.bed.y;
-            sv.path = [];
-            sv.claimRoomId = null;
-          }
-        }
+        // True Free-Roam: NEVER force-teleport players or bots out of the forest into beds!
+        // Unclaimed rooms stay open as emergency fallback shelters during NIGHT.
         this.phase = 'NIGHT';
         this.phaseTimer = Config.NIGHT_TIME;
         this.nightCount += 1;
         this.nightEventTriggeredThisNight = false;
         this.extractionWarnSent = false;
+        this.sawtoothWasSurge = false;
+        this.distantGrowlCd = 4.0;
         this.audio.setPhaseAtmosphere('NIGHT', true);
         this.audio.play('night');
-        this.shake = 7.5;
+        this.shake = 5.5;
         this.nightfallAlert = {
           title: 'NIGHT FALLS',
           subtitle: 'MONSTER RELEASED',
-          timer: 2.2,
-          duration: 2.2,
-          flash: 1.0,
+          timer: 2.0,
+          duration: 2.0,
+          flash: 0.55,
         };
       } else if (this.phase === 'NIGHT') {
         this.phase = 'DAY';
@@ -4978,6 +5193,12 @@ export class GameEngine implements WorldView {
       if ((s.dodgeIframeT ?? 0) > 0) s.dodgeIframeT = Math.max(0, (s.dodgeIframeT ?? 0) - dt);
       if ((s.perfectBuffT ?? 0) > 0) s.perfectBuffT = Math.max(0, (s.perfectBuffT ?? 0) - dt);
       if ((s.perfectFlashT ?? 0) > 0) s.perfectFlashT = Math.max(0, (s.perfectFlashT ?? 0) - dt);
+      if ((s.wardSpeedT ?? 0) > 0) s.wardSpeedT = Math.max(0, (s.wardSpeedT ?? 0) - dt);
+      if ((s.gateCreakCdT ?? 0) > 0) s.gateCreakCdT = Math.max(0, (s.gateCreakCdT ?? 0) - dt);
+      if ((s.dodgeBufferT ?? 0) > 0) {
+        s.dodgeBufferT = Math.max(0, (s.dodgeBufferT ?? 0) - dt);
+        this.triggerSurvivorDodge(s);
+      }
       if (s.dodgeAfterimages && s.dodgeAfterimages.length > 0) {
         for (let ai = s.dodgeAfterimages.length - 1; ai >= 0; ai--) {
           s.dodgeAfterimages[ai].a -= dt * 4.5;
@@ -4993,12 +5214,15 @@ export class GameEngine implements WorldView {
         ? s.speed * this.getPlayerContractModifiers().moveSpeedMult
         : Math.min(s.speed, SURVIVOR_BASE_SPEED);
       const perfectSpeedMult = (s.perfectBuffT ?? 0) > 0 ? PERFECT_DODGE_SPEED_MULT : 1;
+      const wardSpeedMult = (s.wardSpeedT ?? 0) > 0 ? 1.15 : 1;
+      const inForestNow = isPointInForest(s.x, s.y);
       const rawMoveSpeed =
-        (s.y < 0
+        (inForestNow
           ? baseSpeed * (s.isPlayer ? Config.WOODS_SPEED_MULT : 1)
           : baseSpeed * this.hellZone.getSurvivorSpeedMultiplier(s.x, s.y)) *
         this.monsterRaceEngine.getSurvivorSpeedMultiplier(s.id) *
-        perfectSpeedMult;
+        perfectSpeedMult *
+        wardSpeedMult;
       const glanceDip = !s.isPlayer && (s.glanceT ?? 0) > 0 ? 0.88 : 1;
       const moveSpeed = s.isPlayer
         ? rawMoveSpeed
@@ -5137,7 +5361,17 @@ export class GameEngine implements WorldView {
         }
       }
 
-      if (s.y < 0) {
+      const nowInForest = isPointInForest(s.x, s.y);
+      if (s.isPlayer && s.wasInForest !== undefined && s.wasInForest !== nowInForest && (s.gateCreakCdT ?? 0) <= 0) {
+        const crossedGate = getGateAtThreshold(s.x, s.y, 48);
+        if (crossedGate) {
+          s.gateCreakCdT = 1.6;
+          this.audio.play('gateCreak', 0.65);
+        }
+      }
+      s.wasInForest = nowInForest;
+
+      if (nowInForest) {
         s.enteredWoodsThisPhase = true;
       } else if (this.inOwnRoom(s)) {
         if (
@@ -5165,7 +5399,7 @@ export class GameEngine implements WorldView {
         s.stuckTimer += dt;
         if (s.stuckTimer >= 0.4) {
           if (Math.hypot(s.x - s.lastCheckX, s.y - s.lastCheckY) < 4) {
-            if (s.y >= 0 && s.y < Config.WORLD_H) {
+            if (isPointInMansion(s.x, s.y)) {
               const t = this.nav.toTile(s.x, s.y);
               const ctr = this.nav.tileCenter(t.c, t.r);
               s.x += (ctr.x - s.x) * 0.5;
@@ -5295,7 +5529,7 @@ export class GameEngine implements WorldView {
           } else if (!s.isSleeping && !this.inOwnRoom(s)) {
             this.tryFireShotgun(s, false);
           }
-        } else if (!s.isSleeping && !this.inOwnRoom(s) && s.y < 18) {
+        } else if (!s.isSleeping && !this.inOwnRoom(s) && isPointInForest(s.x, s.y)) {
           this.tryFireStandardCrateShot(s, false);
         }
       }
@@ -5399,10 +5633,15 @@ export class GameEngine implements WorldView {
           Config.TOTAL_MIN_X + 16,
           Math.min(Config.TOTAL_MAX_X - 16, pk.x + pk.vx * dt),
         );
-        const maxY = pk.y < 0 ? Config.WOODS_MAX_Y - 14 : Config.TOTAL_MAX_Y - 16;
+        const maxY =
+          pk.x < 0 || pk.x > Config.WORLD_W
+            ? Config.WOODS_FLANK_MAX_Y - 16
+            : pk.y < 0
+              ? Config.WOODS_MAX_Y - 14
+              : Config.TOTAL_MAX_Y - 16;
         const nextY = Math.max(Config.TOTAL_MIN_Y + 16, Math.min(maxY, pk.y + pk.vy * dt));
         let wallHit = false;
-        if (nextY >= 0) {
+        if (isPointInMansion(nextX, nextY)) {
           const c = Math.floor(nextX / Config.TILE);
           const r = Math.floor(nextY / Config.TILE);
           if (
@@ -5483,7 +5722,98 @@ export class GameEngine implements WorldView {
       }
     }
 
-    // 2. Woodland Zombies (ambient weaponized Crawlers + Day 3+ Forest Raid Zombies)
+    // 1e. Acoustic Sound & Aggro Ripples decay/expansion
+    if (this.lastNoiseAlert) {
+      this.lastNoiseAlert.timer -= dt;
+      if (this.lastNoiseAlert.timer <= 0) this.lastNoiseAlert = null;
+    }
+    for (let i = this.noiseRipples.length - 1; i >= 0; i--) {
+      const rp = this.noiseRipples[i];
+      rp.r += (rp.maxR - rp.r) * Math.min(1, dt * 5.2) + dt * 55;
+      rp.life -= dt;
+      if (rp.life <= 0 || rp.r >= rp.maxR) {
+        this.noiseRipples.splice(i, 1);
+      }
+    }
+
+    // 1f. Interactive Forest Warding Brazier Shrines (1 per forest wing: North, West, East)
+    for (let i = 0; i < this.forestShrines.length; i++) {
+      const sh = this.forestShrines[i];
+      if (sh.litT > 0) {
+        sh.litT = Math.max(0, sh.litT - dt);
+        if (sh.litT <= 0) {
+          sh.cooldownT = SHRINE_COOLDOWN_SEC;
+        }
+        sh.channelT = 0;
+        continue;
+      }
+      if (sh.cooldownT > 0) {
+        sh.cooldownT = Math.max(0, sh.cooldownT - dt);
+        sh.channelT = 0;
+        continue;
+      }
+
+      let channeler: Survivor | null = null;
+      for (let si = 0; si < this.survivors.length; si++) {
+        const s = this.survivors[si];
+        if (!s.alive) continue;
+        if (Math.hypot(s.x - sh.x, s.y - sh.y) <= sh.radius + 16) {
+          channeler = s;
+          break;
+        }
+      }
+
+      if (channeler) {
+        sh.channelT += dt;
+        if (sh.channelT >= sh.channelDur) {
+          sh.channelT = 0;
+          sh.litT = sh.maxLitT;
+          channeler.cash += SHRINE_BOUNTY_CASH;
+          channeler.wardSpeedT = 4.0;
+          if (channeler.isPlayer) {
+            this.stats.cash += SHRINE_BOUNTY_CASH;
+            this.audio.play('shrineIgnite', 0.9);
+            this.shake = Math.max(this.shake, 3.6);
+            this.onEventFeed?.(
+              `${sh.name} lit! +$${SHRINE_BOUNTY_CASH} & Sanctuary Light (${Math.round(sh.maxLitT)}s)`,
+              'info',
+            );
+          }
+          this.spawnParticles(sh.x, sh.y - 6, '#fbbf24', 18, 130);
+          this.spawnFloat(sh.x, sh.y - 28, `WARD LIT! +$${SHRINE_BOUNTY_CASH}`, '#fde047');
+          this.shockwaves.push({
+            x: sh.x,
+            y: sh.y,
+            r: 14,
+            maxR: SHRINE_LIGHT_RADIUS,
+            col: '#fbbf24',
+            a: 0.9,
+          });
+          // Stagger & push back nearby woodland zombies when the sacred brazier flares
+          for (let zi = 0; zi < this.zombies.length; zi++) {
+            const z = this.zombies[zi];
+            if (!z.alive) continue;
+            const zdx = z.x - sh.x;
+            const zdy = z.y - sh.y;
+            const zd = Math.hypot(zdx, zdy);
+            if (zd < 155) {
+              const nd = Math.max(1, zd);
+              this.nav.moveWithCollision(z, (zdx / nd) * 32, (zdy / nd) * 32, this.rooms, false);
+              z.atkPhase = 'idle';
+              z.atkPhaseT = 0;
+              z.atkCd = Math.max(z.atkCd, 1.3);
+              z.hitT = 0.25;
+            }
+          }
+          // High-risk/high-reward beacon: loud golden acoustic ripple alerts nearby predators!
+          this.emitNoiseRipple(sh.x, sh.y, 380, '#fbbf24', channeler.id);
+        }
+      } else if (sh.channelT > 0) {
+        sh.channelT = Math.max(0, sh.channelT - dt * 1.8);
+      }
+    }
+
+    // 2. Woodland Zombies (ambient weaponized Crawlers across all 3 wings + Day 3+ Forest Raid Zombies)
     for (let i = 0; i < this.zombies.length; i++) {
       const z = this.zombies[i];
       if (!z.alive) continue;
@@ -5517,18 +5847,49 @@ export class GameEngine implements WorldView {
         continue;
       }
 
-      // Ambient Woodland Brawler — chases survivor and swings heavy club/bat with ground telegraph
+      // Ambient Woodland Brawler — chases nearby forest survivors across North, West & East wings
       let target: Survivor | null = null;
-      let bestDist = 245;
+      let bestDist = 250;
       for (let si = 0; si < this.survivors.length; si++) {
         const s = this.survivors[si];
-        if (!s.alive || s.y > 55) continue;
+        if (!s.alive || this.inOwnRoom(s)) continue;
         const d = Math.hypot(s.x - z.x, s.y - z.y);
+        if (!isPointInForest(s.x, s.y) && d > 110) continue;
         if (d < bestDist) {
           bestDist = d;
           target = s;
         }
       }
+
+      // Acoustic aggro: if no survivor in sight, investigate loud nearby forest noise ripples!
+      let noiseTargetX: number | null = null;
+      let noiseTargetY: number | null = null;
+      if (!target && this.noiseRipples.length > 0) {
+        let bestNoiseD = Infinity;
+        for (let ri = 0; ri < this.noiseRipples.length; ri++) {
+          const rp = this.noiseRipples[ri];
+          const nd = Math.hypot(rp.x - z.x, rp.y - z.y);
+          if (nd <= rp.loudness && nd < bestNoiseD) {
+            bestNoiseD = nd;
+            noiseTargetX = rp.x;
+            noiseTargetY = rp.y;
+          }
+        }
+      }
+
+      const keepOutsideMansion = () => {
+        if (!isPointInMansion(z.x, z.y)) return;
+        const distTop = Math.abs(z.y);
+        const distLeft = Math.abs(z.x);
+        const distRight = Math.abs(Config.WORLD_W - z.x);
+        if (distTop <= distLeft && distTop <= distRight) {
+          z.y = -14;
+        } else if (distLeft <= distRight) {
+          z.x = -14;
+        } else {
+          z.x = Config.WORLD_W + 14;
+        }
+      };
 
       if (target) {
         const dx = target.x - z.x;
@@ -5548,8 +5909,20 @@ export class GameEngine implements WorldView {
         } else if (d > 26) {
           const step = z.speed * dt;
           this.nav.moveWithCollision(z, (dx / d) * step, (dy / d) * step, this.rooms, false);
-          if (z.y > -14) z.y = -14;
+          keepOutsideMansion();
           z.walkPhase += dt * 7.2;
+        }
+      } else if (noiseTargetX !== null && noiseTargetY !== null) {
+        const ndx = noiseTargetX - z.x;
+        const ndy = noiseTargetY - z.y;
+        const nd = Math.hypot(ndx, ndy);
+        if (nd > 18) {
+          const step = z.speed * 0.78 * dt;
+          this.nav.moveWithCollision(z, (ndx / nd) * step, (ndy / nd) * step, this.rooms, false);
+          keepOutsideMansion();
+          if (Math.abs(ndx) > 1) z.facing = ndx > 0 ? 1 : -1;
+          z.aimAngle = Math.atan2(ndy, ndx);
+          z.walkPhase += dt * 6.0;
         }
       } else {
         // Gentle idle tether back toward home crate clearing
@@ -5559,7 +5932,7 @@ export class GameEngine implements WorldView {
         if (hd > 14) {
           const step = z.speed * 0.48 * dt;
           this.nav.moveWithCollision(z, (hdx / hd) * step, (hdy / hd) * step, this.rooms, false);
-          if (z.y > -14) z.y = -14;
+          keepOutsideMansion();
           if (Math.abs(hdx) > 1) z.facing = hdx > 0 ? 1 : -1;
           z.aimAngle = Math.atan2(hdy, hdx);
           z.walkPhase += dt * 4.0;
@@ -6742,23 +7115,8 @@ export class GameEngine implements WorldView {
           if (res.ok) break;
         }
       }
-      if (!m.isPlayer && m.blackoutCd <= 0 && m.blackoutT <= 0) {
-        let nearOccupiedDoor = false;
-        for (let ri = 0; ri < this.rooms.length; ri++) {
-          const rm = this.rooms[ri];
-          if (
-            !rm.doorBroken &&
-            rm.ownerId !== null &&
-            this.distanceToDoorBox(rm, m.x, m.y) <= 180
-          ) {
-            nearOccupiedDoor = true;
-            break;
-          }
-        }
-        if (m.hunterChaseActive || nearOccupiedDoor || this.phaseTimer <= Config.NIGHT_TIME - 6) {
-          this.triggerMonsterBlackout();
-        }
-      }
+      // Smooth dusk/night atmosphere replaces jarring auto-blackout slams at nightfall.
+      if (this.distantGrowlCd > 0) this.distantGrowlCd = Math.max(0, this.distantGrowlCd - dt);
       if (
         !m.isPlayer &&
         m.evolutions.includes('phantom_step') &&
@@ -6848,9 +7206,25 @@ export class GameEngine implements WorldView {
       }
     }
 
+    let sawtoothMult = 1;
+    if (this.phase === 'NIGHT') {
+      const elapsedNight = Math.max(0, Config.NIGHT_TIME - this.phaseTimer);
+      const saw = computeSawtoothNightIntensity(elapsedNight, this.nightCount);
+      sawtoothMult = saw.speedMult;
+      const isSurge = saw.surge;
+      if (isSurge && !this.sawtoothWasSurge && this.distantGrowlCd <= 0) {
+        this.distantGrowlCd = 11;
+        this.audio.play('distantGrowl', 0.58);
+      }
+      this.sawtoothWasSurge = isSurge;
+    } else {
+      this.sawtoothWasSurge = false;
+    }
+
     const perfectSpdMult = (m.perfectBuffT ?? 0) > 0 ? PERFECT_DODGE_SPEED_MULT : 1;
     const spd =
       m.speed *
+      sawtoothMult *
       trapStalkerMult *
       phantomStepMult *
       bloodMoonMult *
@@ -6953,8 +7327,7 @@ export class GameEngine implements WorldView {
       if (m.stuckTimer >= 0.4) {
         if (
           Math.hypot(m.x - m.lastCheckX, m.y - m.lastCheckY) < 4 &&
-          m.y >= 0 &&
-          m.y < Config.WORLD_H
+          isPointInMansion(m.x, m.y)
         ) {
           const t = this.nav.toTile(m.x, m.y);
           const ctr = this.nav.tileCenter(t.c, t.r);
@@ -7047,7 +7420,7 @@ export class GameEngine implements WorldView {
       // 2. Continuous segment-to-circle projectile collision against unbroken Forest Crates
       if (
         this.forestCrates.length > 0 &&
-        (p.py <= 22 || nextY <= 22 || this.crateTargetedProjectiles.has(p))
+        (isPointInForest(p.px, p.py) || isPointInForest(nextX, nextY) || this.crateTargetedProjectiles.has(p))
       ) {
         let hitCrate: ForestCrate | null = null;
         let hitDistSq = Infinity;

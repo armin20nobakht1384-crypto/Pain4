@@ -4,24 +4,31 @@ export const Config = {
   ROWS: 32,
   WORLD_W: 720,   // 18 * 40 (Mansion)
   WORLD_H: 1280,  // 32 * 40 (Mansion)
-  // Cursed Woods north extension (~1.22x mansion width, compact height for 10-20s loot runs)
-  WOODS_MIN_X: -80,
-  WOODS_MAX_X: 800,
-  WOODS_MIN_Y: -560,
+  // 3-Sided Cursed Forest wrapping North (Top), West (Left), and East (Right) of the 6-Room Mansion
+  // South (y = 1280..1680) remains exclusively anchored to the Hell Zone.
+  WOODS_MIN_X: -520,
+  WOODS_MAX_X: 1240,
+  WOODS_MIN_Y: -520,
   WOODS_MAX_Y: 0,
+  WOODS_FLANK_MAX_Y: 1240,
   WOODS_GATE_X: 360,
   WOODS_GATE_Y: 20,
   WOODS_GATE_HALF_W: 76,
-  TOTAL_MIN_X: -80,
-  TOTAL_MAX_X: 800,
-  TOTAL_MIN_Y: -560,
+  WEST_GATE_X: 0,
+  WEST_GATE_Y: 820,
+  EAST_GATE_X: 720,
+  EAST_GATE_Y: 820,
+  SIDE_GATE_HALF_H: 58,
+  TOTAL_MIN_X: -520,
+  TOTAL_MAX_X: 1240,
+  TOTAL_MIN_Y: -520,
   TOTAL_MAX_Y: 1280,
   VIEW_W: 450,    // Logical 9:16 portrait viewport
   VIEW_H: 800,
   CAM_ZOOM: 1.0,  // 450x800 over 720x1280 = 1.6x natural zoom-in
-  SCOUT_ZOOM_MIN: 0.36,
+  SCOUT_ZOOM_MIN: 0.25,
   SCOUT_ZOOM_MAX: 1.35,
-  SCOUT_ZOOM_FIT: 0.42,
+  SCOUT_ZOOM_FIT: 0.27,
   MAX_DPR: 2,
   MAX_DT: 0.05,
   MAX_PARTICLES: 120,
@@ -38,9 +45,9 @@ export const Config = {
   CENTER_Y: 640,
   CIRCLE_R: 54,
 
-  // Cursed Woods gameplay tuning
+  // 3-Sided Cursed Forest gameplay tuning
   WOODS_SPEED_MULT: 1.12,
-  WOODS_MAX_ZOMBIES: 8,
+  WOODS_MAX_ZOMBIES: 12,
   WOODS_ZOMBIE_HP: 45,
   WOODS_ZOMBIE_SPD: 54,
   WOODS_ZOMBIE_DMG: 10,
@@ -52,9 +59,9 @@ export const Config = {
   CLOSE_CALL_BONUS: 25,
   BLACK_MARKET_REPAIR_COST: 120,
   EMERALD_SELL_CASH: 100,
-  WOODS_EMERALD_MIN_COUNT: 2,
-  WOODS_EMERALD_MAX_COUNT: 3,
-  WOODS_EMERALD_MAX_Y: -260,
+  WOODS_EMERALD_MIN_COUNT: 3,
+  WOODS_EMERALD_MAX_COUNT: 4,
+  WOODS_EMERALD_MAX_Y: -220,
   BLOOD_BAIT_BASE_COST: 110,
   BLOOD_BAIT_COST_STEP: 40,
   BLOOD_BAIT_CD: 25,

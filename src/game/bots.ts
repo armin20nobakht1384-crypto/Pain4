@@ -1,5 +1,11 @@
 import { Config } from './config';
 import { GridNav } from './nav';
+import {
+  getForestWing,
+  getNearestForestGate,
+  isPointInForest,
+  type ForestWing,
+} from './worldGeometry';
 import type {
   BotMood,
   CommandDispatcher,
@@ -243,12 +249,15 @@ export class BotController implements IActorController {
     world: BotExtendedWorldView,
     dispatch: CommandDispatcher,
   ): void {
+    const inForestS = isPointInForest(s.x, s.y);
+    const inForestT = isPointInForest(tx, ty);
+
     const steerDirect = (px: number, py: number) => {
       const dx = px - s.x;
       const dy = py - s.y;
       const d = Math.hypot(dx, dy);
       if (d > 4) {
-        if (s.y < 0 && mem.stuckT > 0.25) {
+        if (inForestS && mem.stuckT > 0.25) {
           const perpX = -dy / d;
           const perpY = dx / d;
           const vx = dx / d + perpX * 0.65;
@@ -263,39 +272,23 @@ export class BotController implements IActorController {
       }
     };
 
-    // Both bot and target are in the Forest (y < 0)
-    if (s.y < 0 && ty < 0) {
+    // Direct steering only when both bot and target occupy the same forest wing (no Mansion walls between them)
+    if (inForestS && inForestT && getForestWing(s.x, s.y) === getForestWing(tx, ty)) {
       mem.path = [];
       steerDirect(tx, ty);
       return;
     }
 
-    // Bot is in the castle (y >= 0) and wants to enter the Forest (ty < 0)
-    if (s.y >= 0 && ty < 0) {
-      if (Math.abs(s.x - Config.WOODS_GATE_X) < Config.WOODS_GATE_HALF_W - 10 && s.y < 88) {
-        mem.path = [];
-        steerDirect(Config.WOODS_GATE_X, -32);
-        return;
-      }
-      tx = Config.WOODS_GATE_X;
-      ty = Config.WOODS_GATE_Y + 12;
-    } else if (s.y < 0 && ty >= 0) {
-      // Bot is in the Forest (y < 0) and wants to return into the castle (ty >= 0)
-      mem.path = [];
-      steerDirect(Config.WOODS_GATE_X, Config.WOODS_GATE_Y + 28);
-      return;
-    }
-
     if (mem.path.length === 0 || mem.repathT <= 0) {
       mem.path = this.nav.findPath(s.x, s.y, tx, ty, world.rooms, s, false);
-      mem.repathT = 0.7;
+      mem.repathT = 0.65;
     }
     if (mem.path.length > 0) {
       const wp = mem.path[0];
       const dx = wp.x - s.x;
       const dy = wp.y - s.y;
       const d = Math.hypot(dx, dy);
-      if (d < 12) {
+      if (d < 14) {
         mem.path.shift();
       } else {
         this.applySmoothSteer(s, mem, dx / d, dy / d, dt, dispatch);
@@ -346,7 +339,9 @@ export class BotController implements IActorController {
       }
     }
 
-    // 3. Locate an unbroken Wooden or Silver Forest Crate
+    // 3. Locate an unbroken Wooden or Silver Forest Crate, fanning bots naturally across North, West & East wings
+    const preferredWings: readonly ForestWing[] = ['north', 'west', 'east'];
+    const preferredWing = preferredWings[botIdx % preferredWings.length];
     const crates = world.forestCrates;
     if (crates && crates.length > 0) {
       let bestCrate: BotForestCrateView | null = null;
@@ -357,10 +352,11 @@ export class BotController implements IActorController {
         // Without a gun yet, prefer quick 20-HP Wooden Crates over 100-HP Silver Crates
         const silverPenalty = fc.tier === 'silver' && s.gunLv === 0 ? 220 : 0;
         const zonePenalty = fc.zone === 3 && world.phase === 'NIGHT' ? 140 : 0;
+        const wingBonus = getForestWing(fc.x, fc.y) === preferredWing ? -155 : 0;
         // Spread bots across different crates using botIdx offset
         const spreadBias = ((fc.id + botIdx) % 3) * 18;
         const dist = Math.hypot(fc.x - s.x, fc.y - s.y);
-        const score = dist + silverPenalty + zonePenalty + spreadBias;
+        const score = dist + silverPenalty + zonePenalty + spreadBias + wingBonus;
         if (score < bestScore) {
           bestScore = score;
           bestCrate = fc;
@@ -371,12 +367,23 @@ export class BotController implements IActorController {
       }
     }
 
-    // Fallback to unopened supply crate anywhere in the forest
+    // Fallback to unopened supply crate anywhere in the forest (preferring bot's wing)
+    let fallbackCrate: { x: number; y: number } | null = null;
+    let fallbackScore = Number.POSITIVE_INFINITY;
     for (let i = 0; i < world.lootCrates.length; i++) {
       const lc = world.lootCrates[i];
       if (!lc.opened) {
-        return { kind: 'pickup', x: lc.x, y: lc.y };
+        const sc =
+          Math.hypot(lc.x - s.x, lc.y - s.y) +
+          (getForestWing(lc.x, lc.y) === preferredWing ? -140 : 0);
+        if (sc < fallbackScore) {
+          fallbackScore = sc;
+          fallbackCrate = { x: lc.x, y: lc.y };
+        }
       }
+    }
+    if (fallbackCrate) {
+      return { kind: 'pickup', x: fallbackCrate.x, y: fallbackCrate.y };
     }
     return null;
   }
@@ -468,7 +475,7 @@ export class BotController implements IActorController {
       ) {
         nextMood = 'PANIC';
       } else if (
-        (!insideOwnRoom && (distToMonster <= alertDist || (m!.y < 35 && distToMonster < 340))) ||
+        (!insideOwnRoom && (distToMonster <= alertDist || (isPointInForest(m!.x, m!.y) && distToMonster < 340))) ||
         (insideOwnRoom && distMonsterToDoor <= 150)
       ) {
         nextMood = 'ALERT';
@@ -573,7 +580,7 @@ export class BotController implements IActorController {
       world.phase !== 'PREP' &&
       monsterAlive &&
       m !== null &&
-      (distToMonster < alertDist || (m.y < 35 && distToMonster < 340));
+      (distToMonster < alertDist || (isPointInForest(m.x, m.y) && distToMonster < 340));
     const lowHp = s.hp < s.maxHp * 0.5;
     const doorUnderAttack =
       world.phase !== 'PREP' && !r.doorBroken && r.doorHp < r.doorMaxHp * 0.82;
@@ -661,7 +668,7 @@ export class BotController implements IActorController {
       m &&
       s.gunLv > 0 &&
       distToMonster < 165 &&
-      s.y < -16
+      isPointInForest(s.x, s.y)
     ) {
       // Nervous open-woods backpedal/weave away from closing Monster instead of robotic straight line
       const awayX = s.x - m.x;
@@ -683,9 +690,14 @@ export class BotController implements IActorController {
       } else {
         const fc = objective.crate;
         const dCrate = Math.hypot(fc.x - s.x, fc.y - s.y);
-        if (s.y >= -8 || dCrate > 115) {
-          const standY = Math.min(-18, fc.y + 72);
-          this.steerSurvivorToPoint(s, mem, fc.x, standY, dt, world, dispatch);
+        if (!isPointInForest(s.x, s.y) || dCrate > 115) {
+          const gate = getNearestForestGate(fc.x, fc.y);
+          const toGateDx = gate.outsideX - fc.x;
+          const toGateDy = gate.outsideY - fc.y;
+          const toGateD = Math.max(1, Math.hypot(toGateDx, toGateDy));
+          const standX = fc.x + (toGateDx / toGateD) * 64;
+          const standY = fc.y + (toGateDy / toGateD) * 64;
+          this.steerSurvivorToPoint(s, mem, standX, standY, dt, world, dispatch);
         } else {
           if (mem.crateEngagedId !== fc.id) {
             mem.crateEngagedId = fc.id;
@@ -708,19 +720,14 @@ export class BotController implements IActorController {
         }
       }
     } else if (!insideOwnRoom) {
-      // Return to claimed room smoothly (with subtle nervous weave when in PANIC inside forest)
-      if (s.y < 14) {
-        const weaveX =
-          mem.mood === 'PANIC' ? Math.sin(mem.weaveT * 5.2 + mem.weaveSeed) * 18 : 0;
-        this.steerSurvivorToPoint(
-          s,
-          mem,
-          Config.WOODS_GATE_X + weaveX,
-          Config.WOODS_GATE_Y + 28,
-          dt,
-          world,
-          dispatch,
-        );
+      // Return to claimed room smoothly via the nearest Forest Gate (North, West, or East)
+      if (isPointInForest(s.x, s.y)) {
+        const gate = getNearestForestGate(s.x, s.y);
+        const weave =
+          mem.mood === 'PANIC' ? Math.sin(mem.weaveT * 5.2 + mem.weaveSeed) * 14 : 0;
+        const tx = gate.id === 'north' ? gate.insideX + weave : gate.insideX;
+        const ty = gate.id === 'north' ? gate.insideY : gate.insideY + weave;
+        this.steerSurvivorToPoint(s, mem, tx, ty, dt, world, dispatch);
       } else if (s.path.length === 0) {
         mem.steerX = 0;
         mem.steerY = 0;
@@ -915,7 +922,8 @@ export class BotController implements IActorController {
     if (world.phase === 'PREP') return;
 
     // Reset stuck path (or nudge around Woods trees) if monster barely moved
-    if (this.monsterPath.length > 0 || m.y < 0) {
+    const monsterInForest = isPointInForest(m.x, m.y);
+    if (this.monsterPath.length > 0 || monsterInForest) {
       this.monsterStuckT += dt;
       if (this.monsterStuckT >= 0.45) {
         if (Math.hypot(m.x - this.monsterLastX, m.y - this.monsterLastY) < 5) {
@@ -940,7 +948,7 @@ export class BotController implements IActorController {
       const d = Math.hypot(dx, dy);
       if (d > 4) {
         // Slight perpendicular nudge if obstructed by a Woods tree trunk
-        if (m.y < 0 && this.monsterStuckT > 0.25) {
+        if (monsterInForest && this.monsterStuckT > 0.25) {
           const perpX = -dy / d;
           const perpY = dx / d;
           const vx = dx / d + perpX * 0.65;
@@ -956,26 +964,11 @@ export class BotController implements IActorController {
     };
 
     const follow = (tx: number, ty: number) => {
-      // Cursed Woods navigation: bridge cleanly across the North Woods Gate
-      if (m.y < 0 && ty < 0) {
+      const targetInForest = isPointInForest(tx, ty);
+      // Direct steering only when Monster & target share the exact same forest wing
+      if (monsterInForest && targetInForest && getForestWing(m.x, m.y) === getForestWing(tx, ty)) {
         this.monsterPath = [];
         steerDirect(tx, ty);
-        return;
-      }
-      if (m.y >= 0 && ty < 0) {
-        if (
-          Math.abs(m.x - Config.WOODS_GATE_X) < Config.WOODS_GATE_HALF_W - 14 &&
-          m.y < 95
-        ) {
-          this.monsterPath = [];
-          steerDirect(Config.WOODS_GATE_X, -28);
-          return;
-        }
-        tx = Config.WOODS_GATE_X;
-        ty = Config.WOODS_GATE_Y;
-      } else if (m.y < 0 && ty >= 0) {
-        this.monsterPath = [];
-        steerDirect(Config.WOODS_GATE_X, Config.WOODS_GATE_Y + 24);
         return;
       }
 
@@ -987,7 +980,7 @@ export class BotController implements IActorController {
         const dx = wp.x - m.x;
         const dy = wp.y - m.y;
         const d = Math.hypot(dx, dy);
-        if (d < 14) {
+        if (d < 16) {
           this.monsterPath.shift();
         } else {
           dispatch(m.id, { type: 'moveVec', dx: dx / d, dy: dy / d });
@@ -1037,7 +1030,7 @@ export class BotController implements IActorController {
       if (safelyInside) continue;
       const d = Math.hypot(s.x - m.x, s.y - m.y);
       // Allow bots in deep forest (>420px away) to loot on Night 1 while Monster pressures castle rooms
-      if (!s.isPlayer && s.y < -30 && d > 420 && (world.nightCount ?? 1) <= 1) continue;
+      if (!s.isPlayer && isPointInForest(s.x, s.y) && d > 420 && (world.nightCount ?? 1) <= 1) continue;
       if (d < exposedDist) {
         exposedDist = d;
         exposedTarget = s;
@@ -1055,6 +1048,24 @@ export class BotController implements IActorController {
         dispatch(m.id, { type: 'useSkill', skill: 'dash' });
       }
       return;
+    }
+
+    // Acoustic predator instinct: loud Forest Shrine beacons or gunfire during NIGHT draw the Monster!
+    if (world.noiseRipples && world.noiseRipples.length > 0) {
+      let loudest: { x: number; y: number; loudness: number } | null = null;
+      for (let i = 0; i < world.noiseRipples.length; i++) {
+        const rp = world.noiseRipples[i];
+        if (rp.loudness >= 260 && Math.hypot(rp.x - m.x, rp.y - m.y) <= 680) {
+          if (!loudest || rp.loudness > loudest.loudness) {
+            loudest = rp;
+          }
+        }
+      }
+      if (loudest && this.monsterRoomId === null) {
+        if (slow) this.monsterPath = [];
+        follow(loudest.x, loudest.y);
+        return;
+      }
     }
 
     const validRoom = (id: number) => {

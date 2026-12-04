@@ -189,6 +189,7 @@ export default function App() {
   const [banner, setBanner] = useState<{ text: string; tone: BannerTone } | null>(null);
   const [eventFeed, setEventFeed] = useState<{ text: string; tone: EventFeedTone } | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [playerVitals, setPlayerVitals] = useState<{ hp: number; maxHp: number } | null>(null);
   const [endResult, setEndResult] = useState<MatchEndResult | null>(null);
   const [bmState, setBmState] = useState<InMatchBlackMarketState>(INITIAL_BM_STATE);
 
@@ -313,6 +314,19 @@ export default function App() {
           if (rm?.blackMarketRepaired && bmStateRef.current.level === 0) {
             updateBmState({ ...bmStateRef.current, level: 1 });
           }
+        }
+
+        const pSurv = runtimeRef.current?.engine.getPlayerSurvivor();
+        if (pSurv) {
+          const nextHp = Math.max(0, pSurv.hp);
+          const nextMaxHp = Math.max(1, pSurv.maxHp);
+          setPlayerVitals((prev) =>
+            prev && prev.hp === nextHp && prev.maxHp === nextMaxHp
+              ? prev
+              : { hp: nextHp, maxHp: nextMaxHp },
+          );
+        } else {
+          setPlayerVitals(null);
         }
 
         setHud(snapshot);
@@ -518,6 +532,7 @@ export default function App() {
     setEventFeed(null);
     setEndResult(null);
     setHud(null);
+    setPlayerVitals(null);
     setScreen('TITLE');
     runtimeRef.current?.setModeTitle();
   }, [clearMatchmakingTimers, updateBmState]);
@@ -871,6 +886,8 @@ export default function App() {
       {(screen === 'PLAYING' || screen === 'PAUSED') && hud && (
         <GameHud
           hud={hud}
+          playerHp={playerVitals?.hp}
+          playerMaxHp={playerVitals?.maxHp}
           muted={muted}
           scoutActive={scoutActive}
           banner={banner}

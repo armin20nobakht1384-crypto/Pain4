@@ -1,5 +1,6 @@
 import { Config } from './config';
 import { getOrthogonalSlotIndices, getSlotOverclockBonus } from './engine';
+import { getNearestForestGate, isPointInForest } from './worldGeometry';
 import type {
   BloodBaitOrb, BloodBaitState, BuildingKind, CameraState, DrawerTarget, FloatingText, GameMode, GamePhase,
   JoystickState, LootCrate, Monster, MonsterAfterimage, NightfallAlert, Particle, Projectile, Role, Room, Shockwave, SlashArc, Survivor, WoodsEmerald,
@@ -141,8 +142,12 @@ export function drawHorrorScreenOverlays(
   if (alert && alert.timer > 0) { ctx.fillStyle = '#fff1f2'; ctx.font = 'bold 20px monospace'; ctx.textAlign = 'center'; ctx.fillText(alert.title, Config.VIEW_W / 2, Config.VIEW_H * 0.36); }
   if (mode !== 'PLAYING' || playerRole !== 'survivor' || !pSurv?.alive || pSurv.roomId === null || inOwnRoom) return;
   const rm = rooms[pSurv.roomId], isPanic = (phase === 'PREP' || phase === 'DAY') && phaseTimer <= Config.EXTRACTION_PANIC_SEC;
-  if (!rm || (!isPanic && pSurv.carriedLoot <= 0 && pSurv.y >= 0)) return;
-  const ang = Math.atan2((pSurv.y < -18 ? Config.WOODS_GATE_Y : rm.door.y) - pSurv.y, (pSurv.y < -18 ? Config.WOODS_GATE_X : rm.door.x) - pSurv.x);
+  const inForest = isPointInForest(pSurv.x, pSurv.y);
+  if (!rm || (!isPanic && pSurv.carriedLoot <= 0 && !inForest)) return;
+  const gate = inForest ? getNearestForestGate(pSurv.x, pSurv.y) : null;
+  const targetX = gate ? gate.x : rm.door.x;
+  const targetY = gate ? gate.y : rm.door.y;
+  const ang = Math.atan2(targetY - pSurv.y, targetX - pSurv.x);
   ctx.save(); ctx.translate((pSurv.x - cam.x) * cam.zoom + Config.VIEW_W / 2 + Math.cos(ang) * 30, (pSurv.y - cam.y) * cam.zoom + Config.VIEW_H / 2 - 10 + Math.sin(ang) * 30);
   ctx.rotate(ang); ctx.strokeStyle = isPanic ? '#fb7185' : '#fde047'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-5, -5); ctx.lineTo(-5, 5); ctx.closePath(); ctx.stroke(); ctx.restore();

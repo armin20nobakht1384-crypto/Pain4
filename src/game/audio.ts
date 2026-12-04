@@ -199,6 +199,18 @@ export class AudioSynth implements AudioPort {
         case 'clubBonk':
           this.playClubBonk(t, clampedIntensity);
           break;
+        case 'gateCreak':
+          this.playGateCreak(t, clampedIntensity);
+          break;
+        case 'shrineIgnite':
+          this.playShrineIgnite(t, clampedIntensity);
+          break;
+        case 'noiseRipple':
+          this.playNoiseRippleCue(t, clampedIntensity);
+          break;
+        case 'distantGrowl':
+          this.playDistantGrowl(t, clampedIntensity);
+          break;
       }
     } catch {
       // Ignore transient Web Audio scheduling errors on restricted mobile contexts
@@ -1048,6 +1060,99 @@ export class AudioSynth implements AudioPort {
 
     // Crisp wood splinter crack
     this.playFilteredNoise(t, 0.11, 0.2 * v, 'bandpass', 920 * jitter, 2.0);
+  }
+
+  private playGateCreak(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(0.9, intensity);
+    const jitter = 0.92 + Math.random() * 0.16;
+    const osc = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(190 * jitter, t);
+    osc.frequency.linearRampToValueAtTime(145 * jitter, t + 0.16);
+    osc.frequency.linearRampToValueAtTime(215 * jitter, t + 0.34);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520 * jitter, t);
+    bp.Q.setValueAtTime(7.5, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.095 * v, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.38);
+    this.playFilteredNoise(t, 0.24, 0.055 * v, 'bandpass', 780, 3.2);
+  }
+
+  private playShrineIgnite(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(1.0, intensity);
+    // Warm rising sanctuary chord (D4 -> A4 -> D5) + blazing fire whoosh
+    const notes = [293.7, 440.0, 587.3];
+    for (let i = 0; i < notes.length; i++) {
+      const st = t + i * 0.045;
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(notes[i], st);
+      osc.frequency.exponentialRampToValueAtTime(notes[i] * 1.01, st + 0.55);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1400, st);
+      g.gain.setValueAtTime(0.001, st);
+      g.gain.linearRampToValueAtTime((0.14 - i * 0.025) * v, st + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0008, st + 0.65);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(st);
+      osc.stop(st + 0.68);
+    }
+    this.playFilteredNoise(t, 0.42, 0.2 * v, 'bandpass', 640, 1.1);
+  }
+
+  private playNoiseRippleCue(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(0.85, intensity);
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(180, t);
+    osc.frequency.exponentialRampToValueAtTime(72, t + 0.16);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.085 * v, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.2);
+  }
+
+  private playDistantGrowl(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(0.9, intensity);
+    const osc = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(78, t);
+    osc.frequency.exponentialRampToValueAtTime(44, t + 0.85);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(220, t);
+    lp.frequency.exponentialRampToValueAtTime(110, t + 0.85);
+    lp.Q.setValueAtTime(2.6, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.14 * v, t + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.9);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.95);
+    this.playFilteredNoise(t + 0.05, 0.72, 0.08 * v, 'lowpass', 320, 1.4);
   }
 
   private playFilteredNoise(

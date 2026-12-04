@@ -4,6 +4,7 @@ import {
   FOREST_ZONE_1_MAX_DEPTH,
   FOREST_ZONE_2_MAX_DEPTH,
   GameEngine,
+  SHRINE_LIGHT_RADIUS,
 } from './engine';
 import { GridNav } from './nav';
 import {
@@ -12,7 +13,8 @@ import {
   drawSummoningCircleVfx, drawVirtualJoystick, isCircleInFrustum,
   isRectInFrustum, type CameraFrustum,
 } from './rendererVfx';
-import type { BuildingKind, CameraState, JoystickState, Monster, Room, Survivor, Vec2 } from './types';
+import { computeDuskNightFactor } from './worldGeometry';
+import type { BuildingKind, CameraState, FloorStyle, JoystickState, Monster, Room, Survivor, Vec2 } from './types';
 import { accountStorageService } from '../services/accountStorage';
 
 const DASH_8_8: number[] = [8, 8];
@@ -53,8 +55,10 @@ export function computeVisibilityOverlayParams(
   hasNightOwl: boolean,
   camZoom: number,
   time: number,
+  duskFactor?: number,
 ): VisibilityOverlayParams {
-  if (!isBlackout && !isNight) {
+  const effectiveNight = duskFactor !== undefined ? Math.max(0, Math.min(1, duskFactor)) : isNight ? 1 : 0;
+  if (!isBlackout && effectiveNight <= 0.01) {
     return {
       active: false,
       isBlackout: false,
@@ -69,7 +73,8 @@ export function computeVisibilityOverlayParams(
   const scaled = (baseRadius + flicker) * Math.max(0.85, Math.min(1.15, camZoom));
   const outerRadius = Math.max(MIN_VISION_RADIUS_PX, Math.min(MAX_VISION_RADIUS_PX, scaled));
   const innerRadius = Math.max(36, outerRadius * 0.48);
-  const maxAlpha = Math.min(MAX_SHADOW_OVERLAY_ALPHA, isBlackout ? 0.86 : 0.42);
+  const nightAlpha = 0.52 * effectiveNight;
+  const maxAlpha = Math.min(MAX_SHADOW_OVERLAY_ALPHA, isBlackout ? 0.86 : nightAlpha);
   const rimColor = isBlackout
     ? hasNightOwl
       ? 'rgba(56,189,248,0.24)'
@@ -288,20 +293,29 @@ export class Renderer25D {
   }
 
   private drawFloorAndWalls(ctx: CanvasRenderingContext2D, f: CameraFrustum): void {
-    const ww = Config.WOODS_MAX_X - Config.WOODS_MIN_X, wh = Config.WOODS_MAX_Y - Config.WOODS_MIN_Y;
-    if (isRectInFrustum(Config.WOODS_MIN_X, Config.WOODS_MIN_Y, ww, wh, f)) {
+    const ww = Config.WOODS_MAX_X - Config.WOODS_MIN_X;
+    const northH = Config.WOODS_MAX_Y - Config.WOODS_MIN_Y;
+    const flankH = Config.WOODS_FLANK_MAX_Y;
+    const westW = -Config.WOODS_MIN_X;
+    const eastW = Config.WOODS_MAX_X - Config.WORLD_W;
+
+    // 1. NORTH WING — Whispering Canopy (Balanced conifer lanes & deep emerald clearings)
+    if (isRectInFrustum(Config.WOODS_MIN_X, Config.WOODS_MIN_Y, ww, northH, f)) {
       const z1Y = -FOREST_ZONE_1_MAX_DEPTH;
       const z2Y = -FOREST_ZONE_2_MAX_DEPTH;
-      // Zone 3 (Deep), Zone 2 (Mid), Zone 1 (Near castle) flat geometric floor bands
-      ctx.fillStyle = '#0c1410';
+      ctx.fillStyle = '#0c1510';
       ctx.fillRect(Config.WOODS_MIN_X, Config.WOODS_MIN_Y, ww, z2Y - Config.WOODS_MIN_Y);
-      ctx.fillStyle = '#101b15';
+      ctx.fillStyle = '#101d16';
       ctx.fillRect(Config.WOODS_MIN_X, z2Y, ww, z1Y - z2Y);
-      ctx.fillStyle = '#14221a';
+      ctx.fillStyle = '#15251c';
       ctx.fillRect(Config.WOODS_MIN_X, z1Y, ww, Config.WOODS_MAX_Y - z1Y);
 
+      // Flagstone forest entry path out of North Gate
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.11)';
+      ctx.fillRect(Config.WOODS_GATE_X - 42, -140, 84, 140);
+
       ctx.save();
-      ctx.strokeStyle = 'rgba(74, 222, 128, 0.28)';
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.24)';
       ctx.lineWidth = 1;
       ctx.setLineDash(DASH_8_8);
       ctx.beginPath();
@@ -314,38 +328,308 @@ export class Renderer25D {
 
       ctx.font = 'bold 9px monospace';
       ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(134, 239, 172, 0.55)';
-      ctx.fillText('ZONE 1 · NEAR', Config.WOODS_MIN_X + 12, z1Y + 14);
+      ctx.fillStyle = 'rgba(134, 239, 172, 0.58)';
+      ctx.fillText('N · WHISPERING CANOPY', 24, z1Y + 14);
       ctx.fillStyle = 'rgba(94, 234, 212, 0.55)';
-      ctx.fillText('ZONE 2 · MID', Config.WOODS_MIN_X + 12, z2Y + 14);
-      ctx.fillStyle = 'rgba(192, 132, 252, 0.6)';
-      ctx.fillText('ZONE 3 · DEEP', Config.WOODS_MIN_X + 12, Config.WOODS_MIN_Y + 18);
+      ctx.fillText('ZONE 2 · MID CANOPY', 24, z2Y + 14);
+      ctx.fillStyle = 'rgba(192, 132, 252, 0.62)';
+      ctx.fillText('ZONE 3 · DEEP CANOPY', 24, Config.WOODS_MIN_Y + 18);
     }
+
+    // 2. WEST WING — Bramble Hollow (Tighter ambush lanes, mossy amber floor & higher crate clusters)
+    if (isRectInFrustum(Config.WOODS_MIN_X, 0, westW, flankH, f)) {
+      const z1X = -FOREST_ZONE_1_MAX_DEPTH;
+      const z2X = -FOREST_ZONE_2_MAX_DEPTH;
+      ctx.fillStyle = '#10140f';
+      ctx.fillRect(Config.WOODS_MIN_X, 0, z2X - Config.WOODS_MIN_X, flankH);
+      ctx.fillStyle = '#151c14';
+      ctx.fillRect(z2X, 0, z1X - z2X, flankH);
+      ctx.fillStyle = '#1a2318';
+      ctx.fillRect(z1X, 0, 0 - z1X, flankH);
+
+      // Stone approach trail from West Gate
+      ctx.fillStyle = 'rgba(217, 119, 6, 0.11)';
+      ctx.fillRect(-150, Config.WEST_GATE_Y - 38, 150, 76);
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash(DASH_8_8);
+      ctx.beginPath();
+      ctx.moveTo(z1X, 0);
+      ctx.lineTo(z1X, flankH);
+      ctx.moveTo(z2X, 0);
+      ctx.lineTo(z2X, flankH);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.58)';
+      ctx.fillText('W · BRAMBLE HOLLOW', Config.WOODS_MIN_X + 14, 24);
+    }
+
+    // 3. EAST WING — Sunken Glade (Cool mist-slate meadow & open kiting stone ring)
+    if (isRectInFrustum(Config.WORLD_W, 0, eastW, flankH, f)) {
+      const z1X = Config.WORLD_W + FOREST_ZONE_1_MAX_DEPTH;
+      const z2X = Config.WORLD_W + FOREST_ZONE_2_MAX_DEPTH;
+      ctx.fillStyle = '#0d1920';
+      ctx.fillRect(Config.WORLD_W, 0, z1X - Config.WORLD_W, flankH);
+      ctx.fillStyle = '#0a141a';
+      ctx.fillRect(z1X, 0, z2X - z1X, flankH);
+      ctx.fillStyle = '#081016';
+      ctx.fillRect(z2X, 0, Config.WOODS_MAX_X - z2X, flankH);
+
+      // Stone approach trail from East Gate + open glade kiting stone ring landmark
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.10)';
+      ctx.fillRect(Config.WORLD_W, Config.EAST_GATE_Y - 38, 150, 76);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.22)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(Config.WORLD_W + 255, 560, 74, 0, TWO_PI);
+      ctx.stroke();
+      ctx.setLineDash(DASH_8_8);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(z1X, 0);
+      ctx.lineTo(z1X, flankH);
+      ctx.moveTo(z2X, 0);
+      ctx.lineTo(z2X, flankH);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(94, 234, 212, 0.62)';
+      ctx.fillText('E · SUNKEN GLADE', Config.WORLD_W + 16, 24);
+    }
+
+    // Southern rocky cliff edges flanking the Mansion above the Hell Zone
+    if (isRectInFrustum(Config.WOODS_MIN_X, flankH - 20, ww, 48, f)) {
+      ctx.fillStyle = '#1f2937';
+      ctx.fillRect(Config.WOODS_MIN_X, flankH, westW, 20);
+      ctx.fillRect(Config.WORLD_W, flankH, eastW, 20);
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(Config.WOODS_MIN_X, flankH);
+      ctx.lineTo(0, flankH);
+      ctx.moveTo(Config.WORLD_W, flankH);
+      ctx.lineTo(Config.WOODS_MAX_X, flankH);
+      ctx.stroke();
+    }
+
+    // 4. MANSION INTERIOR (6 Distinct Rooms + Grand Cross Corridor)
     if (isRectInFrustum(0, 0, Config.WORLD_W, Config.WORLD_H, f)) {
       ctx.fillStyle = '#181c24';
       ctx.fillRect(0, 0, Config.WORLD_W, Config.WORLD_H);
+
+      // Subtle distinct floor tint per room so all 6 rooms read uniquely
+      const roomFloorFill: Record<FloorStyle, string> = {
+        wood: '#211c18',
+        checker: '#1c2029',
+        slate: '#1a222b',
+        velvet: '#241925',
+        terra: '#241c1a',
+        rug: '#192320',
+      };
+      for (const rm of this.engine.rooms) {
+        if (!isRectInFrustum(rm.x, rm.y, rm.w, rm.h, f)) continue;
+        ctx.fillStyle = roomFloorFill[rm.floor] ?? '#1e2430';
+        ctx.fillRect(rm.x, rm.y, rm.w, rm.h);
+      }
+
+      // Highlight the Grand West-East Forest Corridor (rows 19..21)
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.05)';
+      ctx.fillRect(0, 19 * Config.TILE, Config.WORLD_W, 3 * Config.TILE);
+
       const T = Config.TILE;
       const c0 = Math.max(0, Math.floor(f.minX / T)), c1 = Math.min(Config.COLS - 1, Math.floor(f.maxX / T));
       const r0 = Math.max(0, Math.floor(f.minY / T)), r1 = Math.min(Config.ROWS - 1, Math.floor(f.maxY / T));
       ctx.fillStyle = '#334155';
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (this.nav.map[r][c] === 1) ctx.fillRect(c * T, r * T, T, T);
     }
-    if (isRectInFrustum(Config.WOODS_MIN_X, -20, ww, 44, f)) {
-      ctx.save(); ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 1; ctx.setLineDash(DASH_6_6);
-      ctx.beginPath(); ctx.moveTo(Config.WOODS_GATE_X - Config.WOODS_GATE_HALF_W, 0); ctx.lineTo(Config.WOODS_GATE_X + Config.WOODS_GATE_HALF_W, 0); ctx.stroke();
-      ctx.restore();
-      ctx.fillStyle = '#4ade80'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.fillText('WOODS', Config.WOODS_GATE_X, -8);
+
+    // 5. ALL 3 FOREST GATES (North, West, East)
+    ctx.save();
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 2;
+    ctx.setLineDash(DASH_6_6);
+    // North Gate
+    if (isRectInFrustum(Config.WOODS_GATE_X - 100, -30, 200, 60, f)) {
+      ctx.beginPath();
+      ctx.moveTo(Config.WOODS_GATE_X - Config.WOODS_GATE_HALF_W, 0);
+      ctx.lineTo(Config.WOODS_GATE_X + Config.WOODS_GATE_HALF_W, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#4ade80';
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('▲ N · FOREST GATE', Config.WOODS_GATE_X, -9);
     }
+    // West Gate
+    if (isRectInFrustum(-40, Config.WEST_GATE_Y - 80, 90, 160, f)) {
+      ctx.beginPath();
+      ctx.moveTo(0, Config.WEST_GATE_Y - Config.SIDE_GATE_HALF_H);
+      ctx.lineTo(0, Config.WEST_GATE_Y + Config.SIDE_GATE_HALF_H);
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('◀ W · BRAMBLE', -8, Config.WEST_GATE_Y + 3);
+    }
+    // East Gate
+    if (isRectInFrustum(Config.WORLD_W - 50, Config.EAST_GATE_Y - 80, 90, 160, f)) {
+      ctx.beginPath();
+      ctx.moveTo(Config.WORLD_W, Config.EAST_GATE_Y - Config.SIDE_GATE_HALF_H);
+      ctx.lineTo(Config.WORLD_W, Config.EAST_GATE_Y + Config.SIDE_GATE_HALF_H);
+      ctx.stroke();
+      ctx.fillStyle = '#5eead4';
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('E · GLADE ▶', Config.WORLD_W + 8, Config.EAST_GATE_Y + 3);
+    }
+    ctx.restore();
   }
 
   private drawWoods(ctx: CanvasRenderingContext2D, f: CameraFrustum): void {
     const t = this.engine.time;
+
+    // 0a. Expanding Procedural Sound & Aggro Ripples on the forest floor
+    for (let i = 0; i < this.engine.noiseRipples.length; i++) {
+      const rp = this.engine.noiseRipples[i];
+      if (!isCircleInFrustum(rp.x, rp.y, rp.r + 12, f)) continue;
+      ctx.save();
+      const rpAlpha = rp.maxLife > 0 ? rp.life / rp.maxLife : 0;
+      ctx.globalAlpha = Math.max(0, Math.min(0.62, rpAlpha * 0.65));
+      ctx.strokeStyle = rp.col;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, rp.r, 0, TWO_PI);
+      ctx.stroke();
+      if (rp.r > 22) {
+        ctx.globalAlpha *= 0.45;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, rp.r * 0.72, 0, TWO_PI);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 0b. 3 Interactive Forest Warding Brazier Shrines (North Canopy, West Bramble, East Glade)
+    for (let i = 0; i < this.engine.forestShrines.length; i++) {
+      const sh = this.engine.forestShrines[i];
+      if (!isCircleInFrustum(sh.x, sh.y, SHRINE_LIGHT_RADIUS + 20, f)) continue;
+      const isLit = sh.litT > 0;
+      const isCooling = sh.cooldownT > 0;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 4.5 + i * 1.7);
+
+      // Sanctuary perimeter ring when lit
+      if (isLit) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(251, 191, 36, ${(0.34 + pulse * 0.18).toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash(DASH_8_8);
+        ctx.beginPath();
+        ctx.arc(sh.x, sh.y, SHRINE_LIGHT_RADIUS, 0, TWO_PI);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.06)';
+        ctx.beginPath();
+        ctx.arc(sh.x, sh.y, SHRINE_LIGHT_RADIUS, 0, TWO_PI);
+        ctx.fill();
+        ctx.restore();
+      } else if (!isCooling) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(251, 191, 36, ${(0.28 + pulse * 0.25).toFixed(2)})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(sh.x, sh.y, sh.radius + 4 + pulse * 3, 0, TWO_PI);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Stone plinth & iron brazier bowl
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(sh.x, sh.y, 17, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = isLit ? '#fbbf24' : isCooling ? '#475569' : '#94a3b8';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.fillStyle = isLit ? '#f59e0b' : '#0f172a';
+      ctx.beginPath();
+      ctx.arc(sh.x, sh.y, 10, 0, TWO_PI);
+      ctx.fill();
+
+      if (isLit) {
+        const flameR = 6.5 + pulse * 2.5;
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(sh.x, sh.y - 1, flameR, 0, TWO_PI);
+        ctx.fill();
+        ctx.fillStyle = '#fffbeb';
+        ctx.beginPath();
+        ctx.arc(sh.x, sh.y - 2, flameR * 0.45, 0, TWO_PI);
+        ctx.fill();
+      }
+
+      // Channeling progress arc when survivor stands beside an unlit shrine
+      if (!isLit && !isCooling && sh.channelT > 0.01) {
+        const pct = Math.min(1, sh.channelT / Math.max(0.1, sh.channelDur));
+        ctx.save();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(sh.x, sh.y, sh.radius + 2, -Math.PI * 0.5, -Math.PI * 0.5 + pct * TWO_PI);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.font = 'bold 8px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isLit ? '#fde047' : isCooling ? '#64748b' : '#fcd34d';
+      const labelTxt = isLit
+        ? `WARD ${Math.ceil(sh.litT)}s`
+        : isCooling
+          ? `COOL ${Math.ceil(sh.cooldownT)}s`
+          : sh.channelT > 0.01
+            ? 'IGNITING...'
+            : 'WARD +$55';
+      ctx.fillText(labelTxt, sh.x, sh.y + 28);
+    }
+
+    // 1. Wing-Styled Procedural Trees (North Conifer, West Bramble, East Silver-Birch)
     for (const tr of this.engine.woodsTrees) {
       if (!isCircleInFrustum(tr.x, tr.y, tr.r + 16, f)) continue;
-      ctx.strokeStyle = '#78350f'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(tr.x, tr.y + 4); ctx.lineTo(tr.x, tr.y - 16); ctx.stroke();
-      ctx.lineWidth = 1; ctx.strokeStyle = '#22c55e';
-      ctx.beginPath(); ctx.arc(tr.x, tr.y, tr.r, 0, 6.283); ctx.stroke();
+      const canopyFill =
+        tr.wing === 'west'
+          ? 'rgba(63, 78, 30, 0.34)'
+          : tr.wing === 'east'
+            ? 'rgba(15, 76, 82, 0.34)'
+            : 'rgba(20, 83, 45, 0.34)';
+      const canopyStroke =
+        tr.wing === 'west'
+          ? '#a3a832'
+          : tr.wing === 'east'
+            ? '#2dd4bf'
+            : '#22c55e';
+      ctx.fillStyle = canopyFill;
+      ctx.beginPath();
+      ctx.arc(tr.x, tr.y, tr.r, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(tr.x, tr.y + 4);
+      ctx.lineTo(tr.x, tr.y - 16);
+      ctx.stroke();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = canopyStroke;
+      ctx.beginPath();
+      ctx.arc(tr.x, tr.y, tr.r, 0, TWO_PI);
+      ctx.stroke();
     }
     ctx.lineWidth = 1;
     const cratePulse = 0.5 + 0.5 * Math.sin(t * 5.2);
@@ -1053,6 +1337,7 @@ export class Renderer25D {
     if (this.engine.mode !== 'PLAYING') return;
     const m = this.engine.monster;
     const isBlackout = Boolean((m && m.blackoutT > 0) || this.engine.mapBlackoutTimer > 0);
+    const duskFactor = computeDuskNightFactor(this.engine.phase, this.engine.phaseTimer);
     const isNight = this.engine.phase === 'NIGHT';
     const hasNightOwl = accountStorageService.getProfile().equippedSurvivorPerk === 'night_owl';
     const vis = computeVisibilityOverlayParams(
@@ -1061,6 +1346,7 @@ export class Renderer25D {
       hasNightOwl,
       this.cam.zoom,
       this.engine.time,
+      duskFactor,
     );
     if (!vis.active) return;
 
@@ -1104,6 +1390,27 @@ export class Renderer25D {
     grad.addColorStop(1, `rgba(3,5,10,${maxA.toFixed(3)})`);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, Config.VIEW_W, Config.VIEW_H);
+
+    // Warm sanctuary illumination pools around lit Forest Warding Shrines cutting softly through night shadows
+    for (let i = 0; i < this.engine.forestShrines.length; i++) {
+      const sh = this.engine.forestShrines[i];
+      if (sh.litT <= 0) continue;
+      const sx = (sh.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
+      const sy = (sh.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
+      const sr = SHRINE_LIGHT_RADIUS * this.cam.zoom;
+      if (sx + sr < 0 || sx - sr > Config.VIEW_W || sy + sr < 0 || sy - sr > Config.VIEW_H) continue;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const sGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, sr);
+      sGrad.addColorStop(0, 'rgba(251, 191, 36, 0.28)');
+      sGrad.addColorStop(0.55, 'rgba(245, 158, 11, 0.12)');
+      sGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = sGrad;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, TWO_PI);
+      ctx.fill();
+      ctx.restore();
+    }
 
     if (vis.isBlackout && pSurv && pSurv.alive) {
       ctx.strokeStyle = vis.rimColor;
@@ -2592,10 +2899,45 @@ export class Renderer25D {
     const sx = w / (Config.TOTAL_MAX_X - Config.TOTAL_MIN_X), sy = h / (totalMaxY - Config.TOTAL_MIN_Y);
     const mx = (wx: number) => (wx - Config.TOTAL_MIN_X) * sx, my = (wy: number) => (wy - Config.TOTAL_MIN_Y) * sy;
     mCtx.clearRect(0, 0, w, h);
-    mCtx.fillStyle = '#131c16'; mCtx.fillRect(mx(Config.WOODS_MIN_X), my(Config.WOODS_MIN_Y), (Config.WOODS_MAX_X - Config.WOODS_MIN_X) * sx, (Config.WOODS_MAX_Y - Config.WOODS_MIN_Y) * sy);
-    mCtx.fillStyle = '#181c24'; mCtx.fillRect(mx(0), my(0), Config.WORLD_W * sx, Config.WORLD_H * sy);
+    // 3-Sided Cursed Forest wings (North Canopy, West Bramble, East Glade)
+    mCtx.fillStyle = '#132017';
+    mCtx.fillRect(mx(Config.WOODS_MIN_X), my(Config.WOODS_MIN_Y), (Config.WOODS_MAX_X - Config.WOODS_MIN_X) * sx, (Config.WOODS_MAX_Y - Config.WOODS_MIN_Y) * sy);
+    mCtx.fillStyle = '#181e14';
+    mCtx.fillRect(mx(Config.WOODS_MIN_X), my(0), (0 - Config.WOODS_MIN_X) * sx, Config.WOODS_FLANK_MAX_Y * sy);
+    mCtx.fillStyle = '#101d22';
+    mCtx.fillRect(mx(Config.WORLD_W), my(0), (Config.WOODS_MAX_X - Config.WORLD_W) * sx, Config.WOODS_FLANK_MAX_Y * sy);
+    // Mansion + South Hell Zone
+    mCtx.fillStyle = '#181c24';
+    mCtx.fillRect(mx(0), my(0), Config.WORLD_W * sx, Config.WORLD_H * sy);
     this.engine.hellZone.renderMinimap(mCtx, mx, my, sx, sy);
-    mCtx.fillStyle = '#4ade80'; mCtx.fillRect(mx(Config.WOODS_GATE_X - 72), my(-2), 144 * sx, 2);
+    // 3 Forest Gate bars (North, West, East)
+    mCtx.fillStyle = '#4ade80';
+    mCtx.fillRect(mx(Config.WOODS_GATE_X - 72), my(-2), 144 * sx, 2.2);
+    mCtx.fillStyle = '#fbbf24';
+    mCtx.fillRect(mx(-2), my(Config.WEST_GATE_Y - Config.SIDE_GATE_HALF_H), 2.2, Config.SIDE_GATE_HALF_H * 2 * sy);
+    mCtx.fillStyle = '#5eead4';
+    mCtx.fillRect(mx(Config.WORLD_W - 1), my(Config.EAST_GATE_Y - Config.SIDE_GATE_HALF_H), 2.2, Config.SIDE_GATE_HALF_H * 2 * sy);
+    // Warding Brazier Shrines + subtle noise ripple rings
+    for (const sh of this.engine.forestShrines) {
+      mCtx.fillStyle = sh.litT > 0 ? '#fde047' : sh.cooldownT > 0 ? '#475569' : '#d97706';
+      mCtx.beginPath();
+      mCtx.arc(mx(sh.x), my(sh.y), sh.litT > 0 ? 2.8 : 2, 0, TWO_PI);
+      mCtx.fill();
+      if (sh.litT > 0) {
+        mCtx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+        mCtx.lineWidth = 1;
+        mCtx.beginPath();
+        mCtx.arc(mx(sh.x), my(sh.y), Math.max(4, SHRINE_LIGHT_RADIUS * sx), 0, TWO_PI);
+        mCtx.stroke();
+      }
+    }
+    for (const rp of this.engine.noiseRipples) {
+      mCtx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+      mCtx.lineWidth = 0.8;
+      mCtx.beginPath();
+      mCtx.arc(mx(rp.x), my(rp.y), Math.max(2, rp.r * sx), 0, TWO_PI);
+      mCtx.stroke();
+    }
     for (const c of this.engine.lootCrates) {
       if (c.opened) continue;
       mCtx.fillStyle = c.kind === 'gold_stash' ? '#facc15' : c.kind === 'free_door' ? '#38bdf8' : '#4ade80';

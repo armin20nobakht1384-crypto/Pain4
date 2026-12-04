@@ -41,9 +41,9 @@ export function Minimap({ onAttachCanvas, onJumpToNormalized }: MinimapProps) {
     >
       <canvas
         ref={canvasRef}
-        width={62}
-        height={110}
-        className="block w-[62px] h-[110px] rounded-[5px]"
+        width={76}
+        height={96}
+        className="block w-[76px] h-[96px] rounded-[5px]"
       />
       <span className="block text-[8px] font-extrabold tracking-[0.12em] text-slate-400 text-center mt-0.5 leading-none">
         MAP

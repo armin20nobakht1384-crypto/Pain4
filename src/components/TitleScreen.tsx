@@ -164,7 +164,7 @@ export function TitleScreen({ onPlay }: TitleScreenProps) {
                       </div>
                     </div>
                     <div className="mt-1.5 text-[10px] text-slate-400">
-                      4 Rooms · Loot Woods
+                      6 Rooms · 3-Wing Forest
                     </div>
                   </button>
 

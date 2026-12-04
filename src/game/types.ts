@@ -3,7 +3,7 @@ export type GameMode = 'TITLE' | 'MATCHMAKING' | 'PLAYING' | 'PAUSED' | 'ENDED';
 export type GamePhase = 'PREP' | 'NIGHT' | 'DAY';
 export type BannerTone = 'prep' | 'night' | 'day' | '';
 export type EventFeedTone = 'danger' | 'warn' | 'info';
-export type FloorStyle = 'wood' | 'checker' | 'terra' | 'rug';
+export type FloorStyle = 'wood' | 'checker' | 'slate' | 'velvet' | 'terra' | 'rug';
 export type BuildingKind = 'printer' | 'turret' | 'frost' | 'drone' | 'overclock';
 export type SurvivorAnimState = 'IDLE' | 'WALK' | 'SLEEP' | 'AIM' | 'SHOOT' | 'HURT' | 'DEAD';
 export type MonsterAnimState = 'IDLE' | 'WALK' | 'ATTACK' | 'ROAR' | 'DASH' | 'HURT';
@@ -41,7 +41,11 @@ export type SoundEffect =
   | 'swordWindup'
   | 'swordSlash'
   | 'clubWindup'
-  | 'clubBonk';
+  | 'clubBonk'
+  | 'gateCreak'
+  | 'shrineIgnite'
+  | 'noiseRipple'
+  | 'distantGrowl';
 
 export interface AudioPort {
   play(type: SoundEffect, intensity?: number): void;
@@ -220,6 +224,10 @@ export interface Survivor {
   perfectBuffT?: number;
   perfectFlashT?: number;
   dodgeAfterimages?: Array<{ x: number; y: number; ang: number; a: number; col: string }>;
+  dodgeBufferT?: number;
+  wardSpeedT?: number;
+  gateCreakCdT?: number;
+  wasInForest?: boolean;
 }
 
 export interface WoodsTree {
@@ -229,6 +237,7 @@ export interface WoodsTree {
   r: number;
   canopyR: number;
   variant: number;
+  wing?: 'north' | 'west' | 'east';
 }
 
 export type LootCrateKind = 'cash' | 'gold_stash' | 'free_door';
@@ -480,6 +489,33 @@ export interface SlashArc {
   kind?: 'claw' | 'sword' | 'thrust' | 'club' | 'perfect';
 }
 
+export interface NoiseRipple {
+  id: number;
+  x: number;
+  y: number;
+  r: number;
+  maxR: number;
+  life: number;
+  maxLife: number;
+  loudness: number; // Hearing radius for zombies/monster
+  col: string;
+}
+
+export interface ForestShrine {
+  id: number;
+  wing: 'north' | 'west' | 'east';
+  name: string;
+  x: number;
+  y: number;
+  radius: number;
+  litT: number;      // Remaining seconds of warm sanctuary light
+  maxLitT: number;
+  cooldownT: number; // Cooldown after light fades before re-ignition
+  channelT: number;  // Progress (0..1.2s) while a survivor stands near it
+  channelDur: number;
+  pulseSeed: number;
+}
+
 export interface BloodBaitOrb {
   sx: number;
   sy: number;
@@ -584,6 +620,8 @@ export interface WorldView {
   readonly greedPacks: readonly GreedFogPack[];
   readonly nightEvent: NightEventState | null;
   readonly nightEventTelegraph: NightEventState | null;
+  readonly noiseRipples?: readonly NoiseRipple[];
+  readonly forestShrines?: readonly ForestShrine[];
 }
 
 export interface IActorController {
