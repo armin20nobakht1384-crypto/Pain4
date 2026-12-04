@@ -934,6 +934,7 @@ export default function App() {
             engine={runtimeRef.current.engine}
             hud={hud}
             onAttack={() => handleDispatch({ type: 'attack' })}
+            onDodge={() => handleDispatch({ type: 'dodge' })}
             onSyncHud={() => runtimeRef.current?.emitHudNow()}
           />
         )}

@@ -123,7 +123,7 @@ export const Config = {
     { boost: 0.75, cost: 220, name: 'Quantum Core' },
   ],
   SELL_REFUND_RATIO: 0.7,
-  FROST_MAX_SLOW: 0.5,
+  FROST_MAX_SLOW: 0.35,
   GUNS: [
     { dmg: 0, cost: 0 },
     { dmg: 28, cost: 35 },

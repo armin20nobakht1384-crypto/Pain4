@@ -189,7 +189,7 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
       </header>
 
       {/* Scrollable Hub Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-3 pb-24">
         {activeTab === 'play' && (
           <div className="flex flex-col gap-3 min-h-full justify-between">
             <div className="flex flex-col gap-3">

@@ -11,6 +11,11 @@ export type MonsterSkillKey = 'roar' | 'frenzy' | 'dash';
 export type BlackMarketAction = 'sellEmerald';
 export type MutationTrait = 'inferno' | 'cryo' | 'volt' | 'siphon' | 'exec';
 
+export type MonsterAtkPhase = 'idle' | 'windup' | 'cleave' | 'recover';
+export type BotMood = 'CALM' | 'ALERT' | 'PANIC' | 'COWER';
+
+export type EnemyAtkPhase = 'idle' | 'windup' | 'strike' | 'recover';
+
 export type SoundEffect =
   | 'step'
   | 'monsterStep'
@@ -26,7 +31,17 @@ export type SoundEffect =
   | 'day'
   | 'click'
   | 'win'
-  | 'lose';
+  | 'lose'
+  | 'clawWindup'
+  | 'turretLock'
+  | 'doorGroan'
+  | 'panicGasp'
+  | 'dodgeWhoosh'
+  | 'perfectDodge'
+  | 'swordWindup'
+  | 'swordSlash'
+  | 'clubWindup'
+  | 'clubBonk';
 
 export interface AudioPort {
   play(type: SoundEffect, intensity?: number): void;
@@ -79,6 +94,12 @@ export interface Building {
   beamTy: number;
   mutation?: MutationTrait | null;
   voltHits?: number;
+  lockT?: number;
+  lockMaxT?: number;
+  lockTx?: number;
+  lockTy?: number;
+  lockActive?: boolean;
+  lockChirpDone?: boolean;
 }
 
 export interface RoomSlot {
@@ -127,6 +148,9 @@ export interface Room {
   blackMarketRepaired: boolean;
   blackMarketPos: Vec2;
   powerCutT: number;
+  doorStressPulse?: number;
+  doorZoneAlert?: number;
+  doorSuppressedT?: number;
   slots: RoomSlot[];
 }
 
@@ -181,6 +205,21 @@ export interface Survivor {
   sirenT: number;
   trapStalkerTrailT: number;
   trapStalkerTickT: number;
+  botMood?: BotMood;
+  panicAlertT?: number;
+  glanceT?: number;
+  glanceAngle?: number;
+  moveVelX?: number;
+  moveVelY?: number;
+  dodgeT?: number;
+  dodgeCd?: number;
+  dodgeMaxCd?: number;
+  dodgeIframeT?: number;
+  dodgeDirX?: number;
+  dodgeDirY?: number;
+  perfectBuffT?: number;
+  perfectFlashT?: number;
+  dodgeAfterimages?: Array<{ x: number; y: number; ang: number; a: number; col: string }>;
 }
 
 export interface WoodsTree {
@@ -230,6 +269,14 @@ export interface WoodlandZombie {
   homeX: number;
   homeY: number;
   alive: boolean;
+  aimAngle?: number;
+  weaponVariant?: 0 | 1 | 2;
+  atkPhase?: EnemyAtkPhase;
+  atkPhaseT?: number;
+  atkWindupDur?: number;
+  atkHeading?: number;
+  lungeX?: number;
+  lungeY?: number;
 }
 
 export interface MonsterAfterimage {
@@ -292,6 +339,25 @@ export interface Monster {
   siegeHitCount: number;
   phantomStepT: number;
   phantomStepCd: number;
+  atkPhase?: MonsterAtkPhase;
+  atkPhaseT?: number;
+  atkWindupDur?: number;
+  atkHeading?: number;
+  atkTargetType?: 'survivor' | 'door' | 'demon' | null;
+  atkTargetId?: string | number | null;
+  atkManual?: boolean;
+  moveVelX?: number;
+  moveVelY?: number;
+  siegeArmorT?: number;
+  outOfCombatT?: number;
+  dodgeT?: number;
+  dodgeCd?: number;
+  dodgeMaxCd?: number;
+  dodgeIframeT?: number;
+  dodgeDirX?: number;
+  dodgeDirY?: number;
+  perfectBuffT?: number;
+  perfectFlashT?: number;
 }
 
 export type MonsterEvoId = 'emp_roar' | 'trap_stalker' | 'siege_breaker' | 'phantom_step';
@@ -408,6 +474,10 @@ export interface SlashArc {
   ang: number;
   life: number;
   maxLife: number;
+  col?: string;
+  radius?: number;
+  spread?: number;
+  kind?: 'claw' | 'sword' | 'thrust' | 'club' | 'perfect';
 }
 
 export interface BloodBaitOrb {
@@ -477,7 +547,15 @@ export type GameCommand =
   | { type: 'monsterBlackout' }
   | { type: 'monsterPhantomStep' }
   | { type: 'selectMonsterEvo'; evoId: MonsterEvoId }
-  | { type: 'selectContract'; contractId: string | null };
+  | { type: 'selectContract'; contractId: string | null }
+  | { type: 'dodge' }
+  | {
+      type: 'botMood';
+      mood: BotMood;
+      triggerAlert?: boolean;
+      glanceAngle?: number;
+      glanceDur?: number;
+    };
 
 export type CommandDispatcher = (actorId: string, cmd: GameCommand) => void;
 
@@ -611,6 +689,11 @@ export interface SurvivorHudData {
   zombieInRange: boolean;
   extractionPanic: boolean;
   extractionSeconds: number;
+  dodgeCd: number;
+  dodgeMaxCd: number;
+  dodgeActive: boolean;
+  perfectBuffT: number;
+  incomingThreat: boolean;
 }
 
 export interface MonsterHudData {
@@ -625,6 +708,11 @@ export interface MonsterHudData {
   phantomStepT: number;
   phantomStepCd: number;
   siegeHitCount: number;
+  dodgeCd: number;
+  dodgeMaxCd: number;
+  dodgeActive: boolean;
+  perfectBuffT: number;
+  incomingThreat: boolean;
   skills: {
     roar: { cd: number; act: number };
     frenzy: { cd: number; act: number };

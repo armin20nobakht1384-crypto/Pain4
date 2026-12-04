@@ -255,57 +255,112 @@ function MonsterRaceSigil({
   );
 }
 
-function RaceAbilityRow({
+function AbilityChipSigil({
+  slotIndex,
+  accentColor,
+  unlocked,
+}: {
+  slotIndex: number;
+  accentColor: string;
+  unlocked: boolean;
+}) {
+  const stroke = unlocked ? accentColor : '#9ca3af';
+  if (slotIndex === 0) {
+    return (
+      <svg viewBox="0 0 18 18" fill="none" className="w-4 h-4 shrink-0" aria-hidden="true">
+        <polygon
+          points="9,2 15.5,9 9,16 2.5,9"
+          fill={unlocked ? accentColor : 'none'}
+          fillOpacity={unlocked ? 0.24 : 0}
+          stroke={stroke}
+          strokeWidth="1.5"
+        />
+        <circle cx="9" cy="9" r="2" fill={stroke} />
+      </svg>
+    );
+  }
+  if (slotIndex === 1) {
+    return (
+      <svg viewBox="0 0 18 18" fill="none" className="w-4 h-4 shrink-0" aria-hidden="true">
+        <polygon
+          points="9,2 16,14.5 2,14.5"
+          fill={unlocked ? accentColor : 'none'}
+          fillOpacity={unlocked ? 0.24 : 0}
+          stroke={stroke}
+          strokeWidth="1.5"
+        />
+        <line x1="9" y1="6.5" x2="9" y2="11.5" stroke={stroke} strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 18 18" fill="none" className="w-4 h-4 shrink-0" aria-hidden="true">
+      <polygon
+        points="9,1.5 11.4,6.4 16.8,7 12.8,10.6 13.8,16 9,13.2 4.2,16 5.2,10.6 1.2,7 6.6,6.4"
+        fill={unlocked ? accentColor : 'none'}
+        fillOpacity={unlocked ? 0.26 : 0}
+        stroke={stroke}
+        strokeWidth="1.35"
+      />
+    </svg>
+  );
+}
+
+function RaceAbilityChip({
   ability,
   unlocked,
+  selected,
+  onSelect,
 }: {
   ability: MonsterRaceAbilityDefinition;
   unlocked: boolean;
+  selected: boolean;
+  onSelect: () => void;
 }) {
   return (
-    <div
+    <button
+      type="button"
       data-testid={`monster-race-ability-${ability.id}`}
-      className={`p-2 rounded-lg border transition-colors ${
-        unlocked
-          ? 'bg-[#17090e] border-red-900/65'
-          : 'bg-[#100609]/85 border-red-950/75 opacity-75'
+      aria-expanded={selected}
+      onClick={onSelect}
+      style={{
+        borderColor: selected
+          ? ability.accentColor
+          : unlocked
+            ? 'rgba(153, 27, 27, 0.65)'
+            : 'rgba(127, 29, 29, 0.45)',
+        boxShadow: selected ? `0 0 10px ${ability.accentColor}44` : 'none',
+      }}
+      className={`flex flex-col items-center justify-between gap-1 px-1.5 py-2 rounded-lg border text-center transition-all active:scale-[0.97] cursor-pointer ${
+        selected
+          ? 'bg-[#250b12]'
+          : unlocked
+            ? 'bg-[#17090e] hover:bg-[#1f0b11]'
+            : 'bg-[#100609]/90 hover:bg-[#17080c] opacity-80'
       }`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span
-            className="w-2.5 h-2.5 rotate-45 shrink-0 border"
-            style={{
-              backgroundColor: unlocked ? ability.accentColor : 'transparent',
-              borderColor: unlocked ? ability.accentColor : '#6b7280',
-            }}
-            aria-hidden="true"
-          />
-          <span className="text-[11px] font-extrabold text-[#fff1f0] truncate">
-            {ability.name}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0 text-[9.5px] font-extrabold font-mono-num tabular-nums">
-          <span className="text-fuchsia-300">{ability.manaCost}M</span>
-          <span className="text-rose-200/70">{ability.cooldownSec}s</span>
-        </div>
-      </div>
-
-      <p className="mt-1 text-[10px] leading-snug text-stone-300">{ability.description}</p>
-
-      <div className="mt-1.5 flex items-center justify-between text-[9.5px] font-bold">
-        <span className="text-rose-300/70">Slot {ability.slotIndex + 1}</span>
+      <div className="flex items-center justify-center gap-1 w-full">
+        <AbilityChipSigil
+          slotIndex={ability.slotIndex}
+          accentColor={ability.accentColor}
+          unlocked={unlocked}
+        />
         {unlocked ? (
-          <span className="text-emerald-300 tracking-wide">Unlocked</span>
+          <span className="text-[9.5px] font-extrabold font-mono-num tabular-nums text-fuchsia-300">
+            {ability.manaCost}M
+          </span>
         ) : (
-          <span className="inline-flex items-center gap-1 text-amber-300/90">
-            <LockGeomIcon className="w-3 h-3 shrink-0" />
-            Unlocks at Monster Lv {ability.unlockLevel}
+          <span className="inline-flex items-center gap-0.5 text-[9.5px] font-extrabold font-mono-num tabular-nums text-amber-300">
+            <LockGeomIcon className="w-2.5 h-2.5 shrink-0" />
+            LV.{ability.unlockLevel}
           </span>
         )}
       </div>
-    </div>
+
+      <span className="text-[10px] font-extrabold text-[#fff1f0] leading-tight line-clamp-1 w-full">
+        {ability.name}
+      </span>
+    </button>
   );
 }
 
@@ -387,6 +442,7 @@ export function MonsterMenuTheme({
   );
   const [activeTab, setActiveTab] = useState<MonsterHubTab>('hunt');
   const [codexFilter, setCodexFilter] = useState<CodexFilter>('all');
+  const [inspectedAbilityId, setInspectedAbilityId] = useState<string | null>(null);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
   const [marketFeedback, setMarketFeedback] = useState<{ text: string; tone: 'ok' | 'err' } | null>(
     null,
@@ -396,20 +452,21 @@ export function MonsterMenuTheme({
     () => getMonsterLevelProgress(monsterState.nightmareXp),
     [monsterState.nightmareXp],
   );
-  const equippedSkin = useMemo(
-    () => getMonsterSkinById(monsterState.equippedSkinId) ?? MONSTER_SKINS[0],
-    [monsterState.equippedSkinId],
-  );
   const allRaces = useMemo(() => Object.values(MONSTER_RACES), []);
   const selectedRace = useMemo(
     () => getMonsterRaceById(monsterState.selectedRaceId),
     [monsterState.selectedRaceId],
+  );
+  const inspectedAbility = useMemo(
+    () => selectedRace.abilities.find((ab) => ab.id === inspectedAbilityId) ?? null,
+    [selectedRace, inspectedAbilityId],
   );
 
   const handleSelectRace = useCallback((raceId: MonsterRaceId) => {
     const res = monsterProgressionService.selectRace(raceId);
     if (res.ok) {
       setMonsterState(res.state);
+      setInspectedAbilityId(null);
     }
   }, []);
 
@@ -539,110 +596,44 @@ export function MonsterMenuTheme({
       </header>
 
       {/* Scrollable Infernal Hub Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 pt-3 pb-24">
         {activeTab === 'hunt' && (
-          <div className="flex flex-col gap-3 min-h-full justify-between">
-            <div className="flex flex-col gap-3">
-              {/* Infernal Title */}
+          <div className="flex flex-col gap-2.5 min-h-full justify-between">
+            <div className="flex flex-col gap-2.5">
+              {/* Compact Infernal Title */}
               <div className="text-center pt-0.5">
                 <h1 className="font-display text-3xl font-bold tracking-[0.12em] text-[#fff1f0] leading-none drop-shadow-[0_0_14px_rgba(220,38,38,0.55)]">
                   YOU&apos;RE <span className="text-[#ff2442]">NOT</span> ALONE
                 </h1>
                 <p className="mt-1 text-[11px] font-semibold tracking-wide text-rose-300/80">
-                  Monster Domain · Breach doors · Devour survivor Emeralds
+                  Breach doors · Harvest Crystals · Claim Emeralds
                 </p>
               </div>
 
-              {/* Nightmare Progression Panel */}
-              <section
-                aria-label="Nightmare Progression Panel"
-                data-testid="nightmare-progression-panel"
-                className="p-3 rounded-xl bg-[#14070a]/95 border border-red-800/65 shadow-[0_0_20px_rgba(153,27,27,0.2)]"
-              >
-                <div className="flex items-baseline justify-between gap-2">
-                  <div>
-                    <div className="text-[11px] font-extrabold tracking-wider text-red-400">
-                      Nightmare Progression
-                    </div>
-                    <div className="mt-0.5 text-sm font-extrabold text-white tabular-nums">
-                      Monster Level {progress.level} / {progress.maxLevel} · {progress.rankTitle}
-                    </div>
-                  </div>
-                  <div className="text-right tabular-nums shrink-0">
-                    <div className="text-[11px] font-extrabold text-amber-300">
-                      +{progress.rarityUpgradeBonusPct}% Rarity
-                    </div>
-                    <div className="text-[10px] text-rose-200/70">Upgrade Bonus</div>
-                  </div>
-                </div>
-
-                {/* Nightmare XP Meter */}
-                <div className="mt-2.5">
-                  <div className="flex items-center justify-between text-[10px] font-bold text-rose-200/80 tabular-nums">
-                    <span>Nightmare XP (Monster Matches)</span>
-                    <span>
-                      {progress.isMaxLevel
-                        ? `${progress.totalXp} Total NXP`
-                        : `${progress.xpIntoLevel} / ${progress.xpForNextLevel} NXP`}
-                    </span>
-                  </div>
-                  <div className="mt-1 h-2 rounded-full bg-[#240a0f] overflow-hidden border border-red-900/70">
-                    <div
-                      className="h-full bg-gradient-to-r from-red-700 via-rose-500 to-amber-400 transition-[width] duration-200"
-                      style={{ width: `${Math.max(4, progress.progressPct)}%` }}
-                    />
-                  </div>
-                </div>
-
-                {/* Unlocked In-Match Skill Slots (2–5) */}
-                <div className="mt-3 pt-2.5 border-t border-red-950/90 flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[11px] font-bold text-stone-200 tabular-nums">
-                      In-Match Skill Slots: {progress.skillSlotCap} / 5
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-rose-300/75">
-                      {progress.nextUnlockSummary ?? 'Maximum Monster mastery reached'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0" aria-label={`${progress.skillSlotCap} of 5 skill slots unlocked`}>
-                    {[1, 2, 3, 4, 5].map((slotNum) => {
-                      const unlocked = slotNum <= progress.skillSlotCap;
-                      return (
-                        <span
-                          key={slotNum}
-                          className={`w-3.5 h-3.5 rotate-45 block border ${
-                            unlocked
-                              ? 'bg-red-600 border-orange-300 shadow-[0_0_8px_rgba(239,68,68,0.65)]'
-                              : 'bg-[#1c0b0f] border-red-950'
-                          }`}
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-              </section>
-
-              {/* Dark-Infernal Geometric Monster Race Selector */}
+              {/* Compact Monster Bloodline & Horizontal Ability Chips */}
               <section
                 aria-label="Monster Race Selector"
                 data-testid="monster-race-selector"
-                className="p-3 rounded-xl bg-[#14070a]/95 border border-red-800/65 shadow-[0_0_20px_rgba(153,27,27,0.18)] flex flex-col gap-2.5"
+                className="p-2.5 rounded-xl bg-[#14070a]/95 border border-red-800/65 shadow-[0_0_20px_rgba(153,27,27,0.18)] flex flex-col gap-2"
               >
-                <div className="flex items-baseline justify-between gap-2">
-                  <div>
-                    <div className="text-[10.5px] font-extrabold tracking-wider text-rose-400">
-                      Monster Bloodline
-                    </div>
-                    <div className="text-xs font-extrabold text-white leading-tight">
-                      {selectedRace.name} · <span className="text-rose-300/85">{selectedRace.title}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-white leading-tight truncate">
+                      {selectedRace.name}{' '}
+                      <span className="text-[10.5px] font-semibold text-rose-300/80">
+                        · {selectedRace.title}
+                      </span>
                     </div>
                   </div>
-                  <span className="text-[10px] font-extrabold font-mono-num text-fuchsia-300 shrink-0">
-                    100 MANA
+                  <span
+                    title={`In-match skill slot cap (${progress.skillSlotCap}/5)`}
+                    className="shrink-0 px-2 py-0.5 rounded-md bg-[#230b11] border border-red-800/70 text-[10px] font-extrabold font-mono-num tabular-nums text-amber-300 whitespace-nowrap"
+                  >
+                    Slots: {progress.skillSlotCap}/5
                   </span>
                 </div>
 
-                {/* Dynamic Race Cards from MONSTER_RACES */}
+                {/* 3 Side-by-Side Race Selector Tiles */}
                 <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Select Monster Race">
                   {allRaces.map((race) => {
                     const isSelected = race.id === selectedRace.id;
@@ -656,14 +647,14 @@ export function MonsterMenuTheme({
                         onClick={() => handleSelectRace(race.id)}
                         style={{
                           borderColor: isSelected ? race.accentColor : 'rgba(127, 29, 29, 0.55)',
-                          boxShadow: isSelected ? `0 0 14px ${race.glowColor}` : 'none',
+                          boxShadow: isSelected ? `0 0 12px ${race.glowColor}` : 'none',
                         }}
-                        className={`flex flex-col items-center text-center gap-1 p-2 rounded-xl border transition-transform active:scale-[0.97] cursor-pointer ${
+                        className={`flex flex-col items-center text-center gap-1 py-2 px-1.5 rounded-xl border transition-transform active:scale-[0.97] cursor-pointer ${
                           isSelected ? 'bg-[#210a11]' : 'bg-[#100508] hover:bg-[#19080d]'
                         }`}
                       >
-                        <MonsterRaceSigil race={race} className="w-7 h-7" />
-                        <span className="text-[10px] font-extrabold text-white leading-tight line-clamp-2">
+                        <MonsterRaceSigil race={race} className="w-6 h-6" />
+                        <span className="text-[10px] font-extrabold text-white leading-tight line-clamp-1 w-full">
                           {race.name}
                         </span>
                       </button>
@@ -671,57 +662,77 @@ export function MonsterMenuTheme({
                   })}
                 </div>
 
-                <p className="text-[10.5px] leading-snug text-rose-100/80">
-                  {selectedRace.description}
-                </p>
-
-                {/* Selected Race's 3 Abilities with Mana, CD, Description & Lock Status */}
-                <div className="flex flex-col gap-1.5">
-                  {selectedRace.abilities.map((ability) => (
-                    <RaceAbilityRow
-                      key={ability.id}
-                      ability={ability}
-                      unlocked={isRaceAbilityUnlocked(selectedRace.id, ability.slotIndex, progress.level)}
-                    />
-                  ))}
+                {/* Compact Horizontal Row of 3 Ability Chips */}
+                <div className="grid grid-cols-3 gap-1.5" aria-label="Race Abilities">
+                  {selectedRace.abilities.map((ability) => {
+                    const unlocked = isRaceAbilityUnlocked(
+                      selectedRace.id,
+                      ability.slotIndex,
+                      progress.level,
+                    );
+                    const isInspected = inspectedAbilityId === ability.id;
+                    return (
+                      <RaceAbilityChip
+                        key={ability.id}
+                        ability={ability}
+                        unlocked={unlocked}
+                        selected={isInspected}
+                        onSelect={() =>
+                          setInspectedAbilityId((prev) => (prev === ability.id ? null : ability.id))
+                        }
+                      />
+                    );
+                  })}
                 </div>
+
+                {/* Tiny Inline Ability Tooltip Drawer (opens on chip tap) */}
+                {inspectedAbility && (
+                  <div
+                    role="region"
+                    aria-label={`${inspectedAbility.name} details`}
+                    className="p-2 rounded-lg bg-[#1c090f] border border-red-800/70 text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rotate-45 shrink-0"
+                          style={{ backgroundColor: inspectedAbility.accentColor }}
+                          aria-hidden="true"
+                        />
+                        <span className="text-[11px] font-extrabold text-white truncate">
+                          {inspectedAbility.name}
+                        </span>
+                        <span className="text-[9.5px] font-extrabold font-mono-num tabular-nums text-fuchsia-300 shrink-0">
+                          {inspectedAbility.manaCost}M · {inspectedAbility.cooldownSec}s
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setInspectedAbilityId(null)}
+                        aria-label="Close ability details"
+                        className="text-[11px] font-extrabold text-rose-300/80 hover:text-white px-1 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <p className="mt-1 text-[10px] leading-snug text-stone-200">
+                      {inspectedAbility.description}
+                    </p>
+                    {!isRaceAbilityUnlocked(
+                      selectedRace.id,
+                      inspectedAbility.slotIndex,
+                      progress.level,
+                    ) && (
+                      <div className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-bold text-amber-300">
+                        <LockGeomIcon className="w-2.5 h-2.5 shrink-0" />
+                        Unlocks at Monster Lv.{inspectedAbility.unlockLevel}
+                      </div>
+                    )}
+                  </div>
+                )}
               </section>
 
-              {/* Quick Skin & Codex Shortcuts */}
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('market')}
-                  className="flex items-center gap-2 text-left p-2.5 rounded-xl bg-[#13070a] border border-red-900/55 hover:border-orange-500/60 cursor-pointer active:scale-[0.98] transition-transform"
-                >
-                  <MonsterSkinSigil skin={equippedSkin} />
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-bold text-orange-300">Active Form</div>
-                    <div className="text-[11px] font-extrabold text-white truncate">
-                      {equippedSkin.name}
-                    </div>
-                    <div className="text-[10px] text-rose-200/70">
-                      {monsterState.unlockedSkinIds.length}/{MONSTER_SKINS.length} Skins
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('codex')}
-                  className="flex flex-col justify-between text-left p-2.5 rounded-xl bg-[#13070a] border border-red-900/55 hover:border-rose-500/60 cursor-pointer active:scale-[0.98] transition-transform"
-                >
-                  <span className="text-[10px] font-bold text-rose-400">Skill Codex</span>
-                  <span className="mt-0.5 text-[11px] font-extrabold text-white">
-                    {progress.skillSlotCap} Draft Slots Ready
-                  </span>
-                  <span className="mt-0.5 text-[10px] text-rose-200/70">
-                    Base + Common / Rare / Leg
-                  </span>
-                </button>
-              </div>
-
-              {/* Hunting Ground Selector */}
+              {/* Compact Hunting Ground Selector */}
               <section aria-label="Hunting Ground Selector" className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-[11px] font-bold text-rose-100/90">
                   <span>Hunting Ground</span>
@@ -732,37 +743,37 @@ export function MonsterMenuTheme({
                     type="button"
                     onClick={() => setMapNotice(null)}
                     aria-pressed="true"
-                    className="flex flex-col justify-between text-left p-2.5 rounded-xl bg-[#17080c] border border-red-600/80 min-h-[70px] cursor-pointer active:scale-[0.98] transition-transform"
+                    className="flex flex-col justify-between text-left px-2.5 py-2 rounded-xl bg-[#17080c] border border-red-600/80 min-h-[58px] cursor-pointer active:scale-[0.98] transition-transform"
                   >
-                    <div>
-                      <div className="text-[10px] font-bold text-red-400">Selected</div>
-                      <div className="mt-0.5 text-xs font-extrabold text-white leading-tight">
-                        Mansion &amp; Cursed Woods
-                      </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[9.5px] font-bold text-red-400">Selected</span>
+                      <span className="text-[9.5px] text-rose-200/70">4 Prey</span>
                     </div>
-                    <div className="mt-1 text-[10px] text-rose-200/70">4 Prey · Blood Crystals</div>
+                    <div className="mt-0.5 text-xs font-extrabold text-white leading-tight">
+                      Mansion &amp; Cursed Woods
+                    </div>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setMapNotice('Abandoned Asylum unlocks in an upcoming update.')}
-                    className="flex flex-col justify-between text-left p-2.5 rounded-xl bg-[#0f0609] border border-red-950/70 opacity-75 min-h-[70px] cursor-pointer active:scale-[0.98] transition-transform"
+                    className="flex flex-col justify-between text-left px-2.5 py-2 rounded-xl bg-[#0f0609] border border-red-950/70 opacity-75 min-h-[58px] cursor-pointer active:scale-[0.98] transition-transform"
                   >
-                    <div>
-                      <div className="text-[10px] font-bold text-stone-500">Coming Soon</div>
-                      <div className="mt-0.5 text-xs font-bold text-stone-300 leading-tight">
-                        Abandoned Asylum
-                      </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[9.5px] font-bold text-stone-500">Coming Soon</span>
+                      <span className="text-[9.5px] text-stone-500">Locked</span>
                     </div>
-                    <div className="mt-1 text-[10px] text-stone-500">Locked Sector</div>
+                    <div className="mt-0.5 text-xs font-bold text-stone-300 leading-tight">
+                      Abandoned Asylum
+                    </div>
                   </button>
                 </div>
-                {mapNotice && <p className="text-[11px] text-amber-300 font-medium">{mapNotice}</p>}
+                {mapNotice && <p className="text-[10.5px] text-amber-300 font-medium">{mapNotice}</p>}
               </section>
             </div>
 
-            {/* Role Toggle & Pulsing Blood-Red Primary PLAY CTA */}
-            <div className="flex flex-col gap-2.5 pt-1">
+            {/* Role Toggle & Prominent Crimson HUNT / PLAY CTA */}
+            <div className="flex flex-col gap-2 pt-1">
               <div
                 className="grid grid-cols-2 w-full bg-[#14070a] border border-red-900/60 rounded-xl p-1 gap-1"
                 role="group"
@@ -772,7 +783,7 @@ export function MonsterMenuTheme({
                   type="button"
                   onClick={() => onSelectRole('survivor')}
                   aria-pressed={selectedRole === 'survivor'}
-                  className="flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-2 rounded-lg text-xs font-extrabold tracking-wide whitespace-nowrap text-stone-300 hover:text-white bg-transparent transition-transform active:scale-95 cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 min-h-[42px] py-2 px-2 rounded-lg text-xs font-extrabold tracking-wide whitespace-nowrap text-stone-300 hover:text-white bg-transparent transition-transform active:scale-95 cursor-pointer"
                 >
                   <ShieldIcon className="w-4 h-4 shrink-0" />
                   <span>SURVIVOR</span>
@@ -781,7 +792,7 @@ export function MonsterMenuTheme({
                   type="button"
                   onClick={() => onSelectRole('monster')}
                   aria-pressed={selectedRole === 'monster'}
-                  className="flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-2 rounded-lg text-xs font-extrabold tracking-wide whitespace-nowrap bg-red-700 text-white shadow-[0_0_16px_rgba(220,38,38,0.55)] transition-transform active:scale-95 cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 min-h-[42px] py-2 px-2 rounded-lg text-xs font-extrabold tracking-wide whitespace-nowrap bg-red-700 text-white shadow-[0_0_16px_rgba(220,38,38,0.55)] transition-transform active:scale-95 cursor-pointer"
                 >
                   <SkullIcon className="w-4 h-4 shrink-0" />
                   <span>MONSTER</span>
@@ -792,13 +803,13 @@ export function MonsterMenuTheme({
                 type="button"
                 data-start="true"
                 onClick={onPlay}
-                className="w-full min-h-[54px] py-3.5 px-6 rounded-2xl font-display text-2xl font-bold tracking-[0.16em] text-white bg-gradient-to-r from-[#991b1b] via-[#dc2626] to-[#b91c1c] hover:from-[#b91c1c] hover:to-[#ef4444] border border-red-400/50 shadow-[0_0_24px_rgba(220,38,38,0.45)] active:scale-[0.98] transition-transform cursor-pointer btn-play-pulse"
+                className="w-full min-h-[52px] py-3 px-6 rounded-2xl font-display text-2xl font-bold tracking-[0.14em] text-white bg-gradient-to-r from-[#991b1b] via-[#dc2626] to-[#b91c1c] hover:from-[#b91c1c] hover:to-[#ef4444] border border-red-400/50 shadow-[0_0_24px_rgba(220,38,38,0.45)] active:scale-[0.98] transition-transform cursor-pointer btn-play-pulse"
               >
-                PLAY
+                HUNT / PLAY
               </button>
 
-              <p className="text-[11px] font-medium text-rose-200/70 text-center whitespace-nowrap">
-                1 Monster vs 4 Survivors · Harvest Crystals · Claim Emeralds
+              <p className="text-[10.5px] font-medium text-rose-200/70 text-center whitespace-nowrap">
+                1 Monster vs 4 Survivors · Tap an ability chip to inspect
               </p>
             </div>
           </div>

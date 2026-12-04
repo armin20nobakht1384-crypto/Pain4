@@ -97,6 +97,44 @@ const TIER2_EVOS: readonly MonsterEvoId[] = ['siege_breaker', 'phantom_step'];
 
 const PARTICLE_POOL_SIZE = Config.MAX_PARTICLES;
 
+// Combat & Bot Realism Tuning
+const SURVIVOR_BASE_SPEED = 172;
+const MONSTER_BASE_HP_MULT = 1.75;
+const MONSTER_HP_LEVEL_BONUS = 0.09;
+const MONSTER_TURRET_GUN_DMG_MULT = 0.72;
+const MONSTER_SIEGE_ARMOR_DR = 0.22; // 22% DR while actively besieging a door
+const MONSTER_FROST_ATK_SLOW_CAP = 0.25; // Never paralyze Monster melee rhythm
+const MONSTER_CORRIDOR_REGEN_DELAY = 4.5; // Out-of-combat seconds before corridor recovery
+const MONSTER_CORRIDOR_REGEN_PCT = 0.018; // ~1.8% Max HP/s stalker breath recovery
+const MONSTER_WINDUP_DUR = 0.15;
+const MONSTER_SURVIVOR_WINDUP_DUR = 0.36; // Readable windup vs Survivors for Timed Dodge
+const MONSTER_CLEAVE_DUR = 0.14;
+const MONSTER_RECOVER_DUR = 0.18;
+const SURVIVOR_DODGE_DUR = 0.24;
+const SURVIVOR_DODGE_IFRAMES = 0.28;
+const SURVIVOR_DODGE_CD = 1.8;
+const SURVIVOR_DODGE_SPEED = 470;
+const MONSTER_DODGE_DUR = 0.24;
+const MONSTER_DODGE_IFRAMES = 0.28;
+const MONSTER_DODGE_CD = 2.1;
+const MONSTER_DODGE_SPEED = 490;
+const PERFECT_DODGE_BUFF_DUR = 3.2;
+const PERFECT_DODGE_SLOWMO_DUR = 0.26;
+const PERFECT_DODGE_SLOWMO_SCALE = 0.32;
+const PERFECT_DODGE_DMG_MULT = 1.65;
+const PERFECT_DODGE_SPEED_MULT = 1.35;
+const ZOMBIE_WINDUP_DUR = 0.44;
+const ZOMBIE_STRIKE_DUR = 0.16;
+const ZOMBIE_RECOVER_DUR = 0.28;
+const ZOMBIE_SMASH_RANGE = 44;
+const TURRET_LOCK_DURATION = 0.32; // Visible lock-on telegraph before firing
+const TURRET_RANGE_MULT = 0.54;
+const TURRET_DOOR_PORCH_DEPTH = 62; // Tight exterior porch outside room's own door
+const TURRET_DOOR_PORCH_HALF_W = 54; // Lateral door-frame envelope
+const TURRET_HALLWAY_HALF_MARGIN = 22; // Strict corridor centerline guard
+const BOT_AIM_JITTER_THREAT = 0.28;
+const BOT_AIM_JITTER_CRATE = 0.14;
+
 /**
  * Pure spatial adjacency helper for each room's 2-column × 3-row floor slot grid:
  *   0 | 1
@@ -350,6 +388,8 @@ export class GameEngine implements WorldView {
   doorThreatFlash = 0;
   nightfallAlert: NightfallAlert | null = null;
   hitstopTimer = 0;
+  slowMoTimer = 0;
+  perfectDodgeFlash = 0;
   private dayWarnSent = false;
   private extractionWarnSent = false;
   private doorFeedCd: number[] = [0, 0, 0, 0];
@@ -378,6 +418,7 @@ export class GameEngine implements WorldView {
     knockbackY: 0,
     particleCol: '',
     fromFirearm: false,
+    fromTurretOrGun: false,
   };
   supplyDrop: SupplyDropState | null = null;
   ruinLoot: RuinLootPile[] = [];
@@ -477,10 +518,23 @@ export class GameEngine implements WorldView {
           this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
         }
       },
+      onMonsterPerfectDodgeDemon: (dx, dy) => {
+        this.triggerPerfectDodge('monster', dx, dy);
+      },
       spawnParticles: (x, y, col, count, speed) => this.spawnParticles(x, y, col, count, speed),
       spawnFloat: (x, y, text, col) => this.spawnFloat(x, y, text, col),
-      spawnSlashArc: (x, y, ang) => {
-        this.slashArcs.push({ x, y, ang, life: 0.22, maxLife: 0.22 });
+      spawnSlashArc: (x, y, ang, style) => {
+        this.slashArcs.push({
+          x,
+          y,
+          ang,
+          life: 0.24,
+          maxLife: 0.24,
+          col: style?.col,
+          radius: style?.radius,
+          spread: style?.spread,
+          kind: style?.kind,
+        });
       },
       playSound: (sound, intensity) => this.audio.play(sound, intensity),
       addShake: (amount) => {
@@ -686,6 +740,8 @@ export class GameEngine implements WorldView {
     this.doorThreatFlash = 0;
     this.nightfallAlert = null;
     this.hitstopTimer = 0;
+    this.slowMoTimer = 0;
+    this.perfectDodgeFlash = 0;
     this.dayWarnSent = false;
     this.extractionWarnSent = false;
     this.doorFeedCd = [0, 0, 0, 0];
@@ -891,6 +947,14 @@ export class GameEngine implements WorldView {
         homeX: gx,
         homeY: gy,
         alive: true,
+        aimAngle: i % 2 === 0 ? 0 : Math.PI,
+        weaponVariant: (i % 3) as 0 | 1 | 2,
+        atkPhase: 'idle',
+        atkPhaseT: 0,
+        atkWindupDur: ZOMBIE_WINDUP_DUR,
+        atkHeading: i % 2 === 0 ? 0 : Math.PI,
+        lungeX: 0,
+        lungeY: 0,
       });
       ambientWoodsCount++;
     }
@@ -1006,6 +1070,14 @@ export class GameEngine implements WorldView {
         homeX: sx,
         homeY: sy,
         alive: true,
+        aimAngle: Math.PI * 0.5,
+        weaponVariant: (i % 2 === 0 ? 2 : 1) as 0 | 1 | 2,
+        atkPhase: 'idle',
+        atkPhaseT: 0,
+        atkWindupDur: ZOMBIE_WINDUP_DUR,
+        atkHeading: Math.PI * 0.5,
+        lungeX: 0,
+        lungeY: 0,
       };
       this.zombies.push(z);
 
@@ -1290,6 +1362,9 @@ export class GameEngine implements WorldView {
       blackMarketRepaired: false,
       blackMarketPos: getRoomBlackMarketPos(d.id),
       powerCutT: 0,
+      doorStressPulse: 0,
+      doorZoneAlert: 0,
+      doorSuppressedT: 0,
       slots: d.slotTiles.map(([c, r]) => ({
         x: (c + 0.5) * T,
         y: (r + 0.5) * T,
@@ -1410,10 +1485,26 @@ export class GameEngine implements WorldView {
           sirenT: 0,
           trapStalkerTrailT: 0,
           trapStalkerTickT: 0,
+          botMood: 'CALM',
+          panicAlertT: 0,
+          glanceT: 0,
+          glanceAngle: 0,
+          moveVelX: 0,
+          moveVelY: 0,
+          dodgeT: 0,
+          dodgeCd: 0,
+          dodgeMaxCd: SURVIVOR_DODGE_CD,
+          dodgeIframeT: 0,
+          dodgeDirX: 0,
+          dodgeDirY: 0,
+          perfectBuffT: 0,
+          perfectFlashT: 0,
+          dodgeAfterimages: [],
         });
         si++;
       } else {
         const lv = Config.MONSTERS[0];
+        const startMonsterHp = this.getScaledMonsterLevelHp(0);
         this.monster = {
           id: p.id,
           name: p.name,
@@ -1425,8 +1516,8 @@ export class GameEngine implements WorldView {
           vy: 0,
           lv: 0,
           xp: 0,
-          hp: lv.hp,
-          maxHp: lv.hp,
+          hp: startMonsterHp,
+          maxHp: startMonsterHp,
           dmg: lv.dmg,
           speed: lv.spd,
           state: 'IDLE',
@@ -1467,6 +1558,25 @@ export class GameEngine implements WorldView {
           siegeHitCount: 0,
           phantomStepT: 0,
           phantomStepCd: 0,
+          atkPhase: 'idle',
+          atkPhaseT: 0,
+          atkWindupDur: MONSTER_WINDUP_DUR,
+          atkHeading: 0,
+          atkTargetType: null,
+          atkTargetId: null,
+          atkManual: false,
+          moveVelX: 0,
+          moveVelY: 0,
+          siegeArmorT: 0,
+          outOfCombatT: 0,
+          dodgeT: 0,
+          dodgeCd: 0,
+          dodgeMaxCd: MONSTER_DODGE_CD,
+          dodgeIframeT: 0,
+          dodgeDirX: 0,
+          dodgeDirY: 0,
+          perfectBuffT: 0,
+          perfectFlashT: 0,
         };
       }
     }
@@ -1949,6 +2059,64 @@ export class GameEngine implements WorldView {
       }
     }
 
+    let survivorIncomingThreat = false;
+    if (pSurv && pSurv.alive) {
+      if (
+        mn &&
+        mn.hp > 0 &&
+        mn.atkPhase === 'windup' &&
+        mn.atkTargetType === 'survivor' &&
+        Math.hypot(mn.x - pSurv.x, mn.y - pSurv.y) <= 95
+      ) {
+        survivorIncomingThreat = true;
+      } else {
+        for (let zi = 0; zi < this.zombies.length; zi++) {
+          const z = this.zombies[zi];
+          if (z.alive && z.atkPhase === 'windup' && Math.hypot(z.x - pSurv.x, z.y - pSurv.y) <= 72) {
+            survivorIncomingThreat = true;
+            break;
+          }
+        }
+      }
+    }
+
+    let monsterIncomingThreat = false;
+    if (this.playerRole === 'monster' && mn && mn.hp > 0) {
+      if (this.hellZone.hasActiveTelegraphThreatening(mn.x, mn.y)) {
+        monsterIncomingThreat = true;
+      } else {
+        for (let ri = 0; ri < this.rooms.length && !monsterIncomingThreat; ri++) {
+          const rm = this.rooms[ri];
+          for (let si = 0; si < rm.slots.length; si++) {
+            const b = rm.slots[si].building;
+            if (
+              b &&
+              b.kind === 'turret' &&
+              (b.lockT ?? 0) >= 0.16 &&
+              Math.hypot((b.lockTx ?? -9999) - mn.x, (b.lockTy ?? -9999) - (mn.y - 12)) <= 44
+            ) {
+              monsterIncomingThreat = true;
+              break;
+            }
+          }
+        }
+        if (!monsterIncomingThreat) {
+          for (let pi = 0; pi < this.projectiles.length; pi++) {
+            const p = this.projectiles[pi];
+            if (
+              !this.crateTargetedProjectiles.has(p) &&
+              !this.pvpTargetedProjectiles.has(p) &&
+              p.targetZombieId === undefined &&
+              Math.hypot(p.x - mn.x, p.y - (mn.y - 10)) <= 76
+            ) {
+              monsterIncomingThreat = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
     return {
       mode: this.mode,
       phase: this.phase,
@@ -1959,7 +2127,7 @@ export class GameEngine implements WorldView {
       playerRole: this.playerRole,
       monsterLv: mn ? mn.lv + 1 : 1,
       monsterHp: mn ? Math.ceil(mn.hp) : 0,
-      monsterMaxHp: mn ? mn.maxHp : Config.MONSTERS[0].hp,
+      monsterMaxHp: mn ? mn.maxHp : this.getScaledMonsterLevelHp(0),
       aliveSurvivors,
       totalSurvivors: this.survivors.length,
       survivor: pSurv
@@ -1986,8 +2154,7 @@ export class GameEngine implements WorldView {
                 mn &&
                 mn.hp > 0 &&
                 this.phase === 'NIGHT' &&
-                Math.hypot(mn.x - room.door.x, mn.y - room.door.y) <=
-                  Config.SHOTGUN_DOOR_MANUAL_RANGE,
+                this.distanceToDoorBox(room, mn.x, mn.y) <= Config.SHOTGUN_DOOR_MANUAL_RANGE,
             ),
             isHunting: pSurv.isHunting,
             alive: pSurv.alive,
@@ -1996,6 +2163,11 @@ export class GameEngine implements WorldView {
             zombieInRange,
             extractionPanic,
             extractionSeconds: Math.max(1, Math.ceil(this.phaseTimer)),
+            dodgeCd: Math.max(0, Number((pSurv.dodgeCd ?? 0).toFixed(2))),
+            dodgeMaxCd: pSurv.dodgeMaxCd ?? SURVIVOR_DODGE_CD,
+            dodgeActive: (pSurv.dodgeT ?? 0) > 0,
+            perfectBuffT: Math.max(0, Number((pSurv.perfectBuffT ?? 0).toFixed(2))),
+            incomingThreat: survivorIncomingThreat,
           }
         : null,
       monster:
@@ -2017,6 +2189,11 @@ export class GameEngine implements WorldView {
                 frenzy: { cd: Math.ceil(mn.skills.frenzy.cd), act: mn.skills.frenzy.act },
                 dash: { cd: Math.ceil(mn.skills.dash.cd), act: mn.skills.dash.act },
               },
+              dodgeCd: Math.max(0, Number((mn.dodgeCd ?? 0).toFixed(2))),
+              dodgeMaxCd: mn.dodgeMaxCd ?? MONSTER_DODGE_CD,
+              dodgeActive: (mn.dodgeT ?? 0) > 0,
+              perfectBuffT: Math.max(0, Number((mn.perfectBuffT ?? 0).toFixed(2))),
+              incomingThreat: monsterIncomingThreat,
             }
           : null,
       drawer: this.getDrawerViewModel(activeDrawerTarget),
@@ -2111,6 +2288,21 @@ export class GameEngine implements WorldView {
         s.path = this.nav.findPath(s.x, s.y, tr.bed.x, tr.bed.y, this.rooms, s, false);
         break;
       }
+      case 'botMood': {
+        s.botMood = cmd.mood;
+        if (cmd.triggerAlert) {
+          s.panicAlertT = 0.85;
+          const m = this.monster;
+          if (m && m.isPlayer && Math.hypot(m.x - s.x, m.y - s.y) < 340) {
+            this.audio.play('panicGasp', 0.48);
+          }
+        }
+        if (cmd.glanceAngle !== undefined && cmd.glanceDur !== undefined && cmd.glanceDur > 0) {
+          s.glanceAngle = cmd.glanceAngle;
+          s.glanceT = cmd.glanceDur;
+        }
+        break;
+      }
       case 'buyOrUpgrade':
         if (!r && cmd.target !== 'gun') return;
         if (cmd.target === 'bed' && r) {
@@ -2163,6 +2355,12 @@ export class GameEngine implements WorldView {
                 beamT: 0,
                 beamTx: 0,
                 beamTy: 0,
+                lockT: 0,
+                lockMaxT: TURRET_LOCK_DURATION,
+                lockTx: r.door.outX,
+                lockTy: r.door.outY,
+                lockActive: false,
+                lockChirpDone: false,
               };
               if (s.isPlayer) this.audio.play('build');
               const buildMeta: Record<BuildingKind, { col: string; label: string }> = {
@@ -2296,6 +2494,10 @@ export class GameEngine implements WorldView {
         }
         break;
       }
+      case 'dodge': {
+        this.triggerSurvivorDodge(s);
+        break;
+      }
       case 'selectContract': {
         if (!s.isPlayer || this.contractOffer.resolved) return;
         this.contractOffer.resolved = true;
@@ -2392,6 +2594,121 @@ export class GameEngine implements WorldView {
     return false;
   }
 
+  private getScaledMonsterLevelHp(lv: number): number {
+    const safeLv = Math.max(0, lv);
+    const clampedLv = Math.min(safeLv, Config.MONSTERS.length - 1);
+    const baseCfgHp = Config.MONSTERS[clampedLv].hp;
+    const extraLevels = Math.max(0, safeLv - (Config.MONSTERS.length - 1));
+    const highLevelMult = extraLevels > 0 ? 1 + extraLevels * 0.22 : 1;
+    return Math.round(baseCfgHp * (MONSTER_BASE_HP_MULT + safeLv * MONSTER_HP_LEVEL_BONUS) * highLevelMult);
+  }
+
+  private hasClearDoorWallLineOfSight(x1: number, y1: number, x2: number, y2: number): boolean {
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    if (dist <= 6) return true;
+    const steps = Math.max(4, Math.ceil(dist / 16));
+    const T = Config.TILE;
+    for (let s = 1; s < steps; s++) {
+      const frac = s / steps;
+      const sx = x1 + (x2 - x1) * frac;
+      const sy = y1 + (y2 - y1) * frac;
+      if (sy < 0) return false;
+      const c = Math.floor(sx / T);
+      const r = Math.floor(sy / T);
+      if (
+        r < 0 ||
+        r >= Config.ROWS ||
+        c < 0 ||
+        c >= Config.COLS ||
+        this.nav.map[r][c] === 1
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Authoritative Own-Doorway & Room-Interior engagement volume shared by turrets, frost coils,
+   * door-grate gunfire, and Canvas doorway danger-zone rendering.
+   * Guarantees defenses ONLY engage targets inside their own room or directly on THAT room's
+   * bounded exterior doorway porch—never across the hallway or at a neighboring room's door.
+   */
+  isPointInRoomKillZone(r: Room, tx: number, ty: number): boolean {
+    if (this.inRoom(tx, ty, r)) {
+      return true;
+    }
+    if (ty < 0) return false;
+
+    for (let ri = 0; ri < this.rooms.length; ri++) {
+      const other = this.rooms[ri];
+      if (other.id !== r.id && this.inRoom(tx, ty, other)) {
+        return false;
+      }
+    }
+
+    const outwardNormal = r.side === 'left' ? 1 : -1;
+    const outDepth = (tx - r.door.x) * outwardNormal;
+    if (outDepth < -10 || outDepth > TURRET_DOOR_PORCH_DEPTH) {
+      return false;
+    }
+
+    if (r.side === 'left') {
+      if (tx > Config.CENTER_X - TURRET_HALLWAY_HALF_MARGIN) return false;
+    } else {
+      if (tx < Config.CENTER_X + TURRET_HALLWAY_HALF_MARGIN) return false;
+    }
+
+    if (Math.abs(ty - r.door.y) > TURRET_DOOR_PORCH_HALF_W) {
+      return false;
+    }
+
+    // Reject if target is physically closer to a neighboring room's doorway
+    const ownDoorDistSq = (tx - r.door.outX) * (tx - r.door.outX) + (ty - r.door.outY) * (ty - r.door.outY);
+    for (let ri = 0; ri < this.rooms.length; ri++) {
+      const other = this.rooms[ri];
+      if (other.id === r.id) continue;
+      const otherDistSq =
+        (tx - other.door.outX) * (tx - other.door.outX) +
+        (ty - other.door.outY) * (ty - other.door.outY);
+      if (otherDistSq + 100 < ownDoorDistSq) {
+        return false;
+      }
+    }
+
+    return this.hasClearDoorWallLineOfSight(r.door.outX, r.door.outY, tx, ty);
+  }
+
+  private canRoomDefenseTarget(r: Room, tx: number, ty: number, baseCfgRng: number): boolean {
+    if (!this.isPointInRoomKillZone(r, tx, ty)) return false;
+    if (this.inRoom(tx, ty, r)) return true;
+
+    const reducedRng = baseCfgRng * TURRET_RANGE_MULT;
+    const doorReach = Math.min(96, Math.round(reducedRng * 0.6));
+    return Math.hypot(tx - r.door.x, ty - r.door.y) <= doorReach;
+  }
+
+  private findNearestRoomDefenseZombie(
+    r: Room,
+    sx: number,
+    sy: number,
+    baseCfgRng: number,
+  ): WoodlandZombie | null {
+    let best: WoodlandZombie | null = null;
+    let bestD = Infinity;
+    for (let i = 0; i < this.zombies.length; i++) {
+      const z = this.zombies[i];
+      if (!z.alive || z.hp <= 0) continue;
+      if (!this.canRoomDefenseTarget(r, z.x, z.y, baseCfgRng)) continue;
+      const d = Math.hypot(z.x - sx, z.y - sy);
+      if (d < bestD) {
+        bestD = d;
+        best = z;
+      }
+    }
+    return best;
+  }
+
   private isSurvivorProtectedFromPoint(target: Survivor, ox: number, oy: number): boolean {
     for (let ri = 0; ri < this.rooms.length; ri++) {
       const rm = this.rooms[ri];
@@ -2464,7 +2781,9 @@ export class GameEngine implements WorldView {
     s.shootCd = 0.55;
     s.fireT = 0.16;
     s.facing = nearCrate.x >= ox ? 1 : -1;
-    const ang = Math.atan2(nearCrate.y - oy, nearCrate.x - ox);
+    const crateDist = Math.max(12, Math.hypot(nearCrate.x - ox, nearCrate.y - oy));
+    const botJitter = !s.isPlayer ? (Math.random() - 0.5) * BOT_AIM_JITTER_CRATE : 0;
+    const ang = Math.atan2(nearCrate.y - oy, nearCrate.x - ox) + botJitter;
     s.aimAngle = ang;
 
     const proj: Projectile = {
@@ -2472,8 +2791,8 @@ export class GameEngine implements WorldView {
       y: oy,
       px: ox,
       py: oy,
-      tx: nearCrate.x,
-      ty: nearCrate.y,
+      tx: ox + Math.cos(ang) * crateDist,
+      ty: oy + Math.sin(ang) * crateDist,
       speed: 580,
       dmg: STANDARD_CRATE_HIT_DMG,
       col: '#e2e8f0',
@@ -2507,26 +2826,37 @@ export class GameEngine implements WorldView {
     s.shootCd = RIFLE_FIRE_CD;
     s.fireT = 0.14;
     s.facing = targetX >= ox ? 1 : -1;
-    const ang = Math.atan2(targetY - oy, targetX - ox);
+    const dist = Math.max(12, Math.hypot(targetX - ox, targetY - oy));
+    const botJitter = !s.isPlayer
+      ? (Math.random() - 0.5) * (forCrate ? BOT_AIM_JITTER_CRATE : BOT_AIM_JITTER_THREAT * 0.8)
+      : 0;
+    const ang = Math.atan2(targetY - oy, targetX - ox) + botJitter;
     s.aimAngle = ang;
 
     const dmgMult = s.isPlayer ? this.getPlayerContractModifiers().damageMult : 1;
+    const perfectEmpower = !forCrate && (s.perfectBuffT ?? 0) > 0;
+    const counterMult = perfectEmpower ? PERFECT_DODGE_DMG_MULT : 1;
+    if (perfectEmpower) {
+      s.perfectBuffT = 0;
+      this.spawnFloat(s.x, s.y - 34, 'COUNTER CRIT!', '#38bdf8');
+      this.spawnParticles(ox, oy, '#38bdf8', 8, 120);
+    }
     const baseGunDmg = Config.GUNS[s.gunLv]?.dmg ?? Config.GUNS[1].dmg;
-    const rifleDmg = Math.max(8, Math.round(baseGunDmg * RIFLE_DMG_RATIO * dmgMult));
+    const rifleDmg = Math.max(8, Math.round(baseGunDmg * RIFLE_DMG_RATIO * dmgMult * counterMult));
 
     const proj: Projectile = {
       x: ox,
       y: oy,
       px: ox,
       py: oy,
-      tx: targetX,
-      ty: targetY,
+      tx: ox + Math.cos(ang) * dist,
+      ty: oy + Math.sin(ang) * dist,
       speed: 780,
       dmg: rifleDmg,
-      col: '#fb7185',
+      col: perfectEmpower ? '#38bdf8' : '#fb7185',
       isPlayer: s.isPlayer,
       laser: false,
-      knockback: 2.5,
+      knockback: perfectEmpower ? 5.5 : 2.5,
       source: 'turret',
       targetZombieId,
       shooterId: s.id,
@@ -2719,6 +3049,9 @@ export class GameEngine implements WorldView {
       ox = r.door.x;
       oy = r.door.y - 6;
       maxRange = manual ? Config.SHOTGUN_DOOR_MANUAL_RANGE : Config.SHOTGUN_DOOR_AUTO_RANGE;
+      if (!s.isPlayer && !this.canRoomDefenseTarget(r, m.x, m.y, Config.TURRETS[0].rng)) {
+        return false;
+      }
       fromDoorGrate = true;
     } else if (s.isSleeping) {
       return false;
@@ -2767,21 +3100,39 @@ export class GameEngine implements WorldView {
     s.shootCd = Config.SHOTGUN_CD;
     s.fireT = 0.24;
     s.facing = targetX >= ox ? 1 : -1;
-    const baseAng = Math.atan2(targetY - oy, targetX - ox);
+    const botAimJitter = !s.isPlayer
+      ? (Math.random() - 0.5) * (forCrate ? BOT_AIM_JITTER_CRATE : BOT_AIM_JITTER_THREAT)
+      : 0;
+    const baseAng = Math.atan2(targetY - oy, targetX - ox) + botAimJitter;
     s.aimAngle = baseAng;
 
     const dmgMult = s.isPlayer ? this.getPlayerContractModifiers().damageMult : 1;
+    const perfectEmpower = !forCrate && (s.perfectBuffT ?? 0) > 0;
+    const counterMult = perfectEmpower ? PERFECT_DODGE_DMG_MULT : 1;
+    if (perfectEmpower) {
+      s.perfectBuffT = 0;
+      this.spawnFloat(s.x, s.y - 34, 'COUNTER SHOT!', '#38bdf8');
+      this.spawnParticles(ox, oy, '#38bdf8', 10, 140);
+      this.shake = Math.max(this.shake, 4.8);
+    }
     const hasEquippedShotgun = s.isPlayer && this.activeEquippedWeapon === 'shotgun';
     const closeBonus =
       hasEquippedShotgun && dist <= SHOTGUN_GEAR_CLOSE_RANGE ? SHOTGUN_GEAR_CLOSE_MULT : 1;
-    const totalDmg = (Config.GUNS[s.gunLv]?.dmg ?? Config.GUNS[1].dmg) * dmgMult * closeBonus;
+    const totalDmg =
+      (Config.GUNS[s.gunLv]?.dmg ?? Config.GUNS[1].dmg) * dmgMult * closeBonus * counterMult;
     const pellets = Config.SHOTGUN_PELLETS;
     const pelletDmg = totalDmg / pellets;
-    const totalKb = hasEquippedShotgun
+    const totalKb = (hasEquippedShotgun
       ? SHOTGUN_GEAR_KNOCKBACK
-      : Math.min(13.5, Config.SHOTGUN_KNOCKBACK);
+      : Math.min(13.5, Config.SHOTGUN_KNOCKBACK)) * (perfectEmpower ? 1.35 : 1);
     const pelletKb = totalKb / pellets;
-    const spreadAngles = forCrate ? [-0.035, 0, 0.035] : [-0.14, 0, 0.14];
+    const spreadAngles = forCrate
+      ? !s.isPlayer
+        ? [-0.05, 0, 0.05]
+        : [-0.035, 0, 0.035]
+      : !s.isPlayer
+        ? [-0.18, 0, 0.18]
+        : [-0.14, 0, 0.14];
 
     for (let i = 0; i < pellets; i++) {
       const ang = baseAng + (spreadAngles[i] ?? 0);
@@ -2794,9 +3145,9 @@ export class GameEngine implements WorldView {
         py: oy,
         tx,
         ty,
-        speed: 650,
+        speed: perfectEmpower ? 760 : 650,
         dmg: pelletDmg,
-        col: '#fbbf24',
+        col: perfectEmpower ? '#38bdf8' : '#fbbf24',
         isPlayer: s.isPlayer,
         laser: false,
         knockback: pelletKb,
@@ -2814,7 +3165,13 @@ export class GameEngine implements WorldView {
       this.audio.play('shotgun');
       if (manual) this.shake = Math.max(this.shake, 3.2);
     }
-    this.spawnParticles(ox + Math.cos(baseAng) * 10, oy + Math.sin(baseAng) * 10, '#fde047', 6, 110);
+    this.spawnParticles(
+      ox + Math.cos(baseAng) * 10,
+      oy + Math.sin(baseAng) * 10,
+      perfectEmpower ? '#38bdf8' : '#fde047',
+      6,
+      110,
+    );
   }
 
   applyDamageToSurvivor(
@@ -3037,17 +3394,30 @@ export class GameEngine implements WorldView {
       knockbackY?: number;
       particleCol?: string;
       fromFirearm?: boolean;
+      fromTurretOrGun?: boolean;
     },
   ): number {
     const m = this.monster;
     if (!m || m.hp <= 0 || amount <= 0) return 0;
 
-    const scaledAmount = opts?.fromFirearm
-      ? amount * this.monsterSkillEngine.getFirearmDamageMultiplier()
+    const turretGunAdjusted = opts?.fromTurretOrGun
+      ? amount * MONSTER_TURRET_GUN_DMG_MULT
       : amount;
+    const firearmAdjusted = opts?.fromFirearm
+      ? turretGunAdjusted * this.monsterSkillEngine.getFirearmDamageMultiplier()
+      : turretGunAdjusted;
+    // Heavy Juggernaut Siege Armor: 22% DR against room turrets/firearms while actively besieging a door
+    const siegeArmorMult =
+      (m.siegeArmorT ?? 0) > 0 && (opts?.fromTurretOrGun || opts?.fromFirearm)
+        ? 1 - MONSTER_SIEGE_ARMOR_DR
+        : 1;
+    // Soften micro-frame simultaneous multi-source bursts so sieges stay tense rather than instant deletion
+    const burstDampen = m.hitT > 0.08 && (opts?.fromTurretOrGun || opts?.fromFirearm) ? 0.84 : 1;
+    const scaledAmount = firearmAdjusted * siegeArmorMult * burstDampen;
     const dealt = Math.min(m.hp, scaledAmount);
     m.hp = Math.max(0, m.hp - dealt);
     m.hitT = 0.14;
+    m.outOfCombatT = 0;
     this.hellZone.markMonsterCombat();
     this.monsterRaceEngine.onMonsterDamaged(m, this.monsterRaceHooks);
 
@@ -3095,6 +3465,8 @@ export class GameEngine implements WorldView {
       if (Math.abs(cmd.dx) > 0.1) m.facing = cmd.dx > 0 ? 1 : -1;
     } else if (cmd.type === 'attack') {
       this.monsterTryAttack(true);
+    } else if (cmd.type === 'dodge') {
+      this.triggerMonsterDodge(m);
     } else if (cmd.type === 'hiss') {
       if (
         !m.isPlayer &&
@@ -3329,74 +3701,338 @@ export class GameEngine implements WorldView {
     }
   }
 
+  /**
+   * Exact point-to-AABB distance against a room's 2-tile vertical door hitbox
+   * (40px wide × 80px tall centered at rm.door.x, rm.door.y).
+   * Eliminates corner/vertical-offset blind spots on the bottom two doors.
+   */
+  private distanceToDoorBox(rm: Room, x: number, y: number): number {
+    const halfW = Config.TILE * 0.5;
+    const halfH = Config.TILE;
+    const dx = Math.max(0, Math.abs(x - rm.door.x) - halfW);
+    const dy = Math.max(0, Math.abs(y - rm.door.y) - halfH);
+    return Math.hypot(dx, dy);
+  }
+
+  private triggerSurvivorDodge(s: Survivor): void {
+    if (!s.alive || s.stunT > 0 || (s.dodgeCd ?? 0) > 0 || (s.dodgeT ?? 0) > 0) return;
+
+    // Determine snappy dodge vector (movement input > away from nearest attacker > aimAngle)
+    let dx = s.vx;
+    let dy = s.vy;
+    let mag = Math.hypot(dx, dy);
+    if (mag < 0.15) {
+      let threatX: number | null = null;
+      let threatY: number | null = null;
+      let bestDist = 140;
+      const m = this.monster;
+      if (m && m.hp > 0) {
+        const md = Math.hypot(m.x - s.x, m.y - s.y);
+        if (md < bestDist) {
+          bestDist = md;
+          threatX = m.x;
+          threatY = m.y;
+        }
+      }
+      for (let zi = 0; zi < this.zombies.length; zi++) {
+        const z = this.zombies[zi];
+        if (!z.alive) continue;
+        const zd = Math.hypot(z.x - s.x, z.y - s.y);
+        if (zd < bestDist) {
+          bestDist = zd;
+          threatX = z.x;
+          threatY = z.y;
+        }
+      }
+      if (threatX !== null && threatY !== null) {
+        dx = s.x - threatX;
+        dy = s.y - threatY;
+        mag = Math.hypot(dx, dy);
+      }
+    }
+    if (mag < 0.1) {
+      dx = Math.cos(s.aimAngle);
+      dy = Math.sin(s.aimAngle);
+      mag = 1;
+    }
+
+    s.dodgeDirX = dx / mag;
+    s.dodgeDirY = dy / mag;
+    s.dodgeT = SURVIVOR_DODGE_DUR;
+    s.dodgeIframeT = SURVIVOR_DODGE_IFRAMES;
+    s.dodgeCd = SURVIVOR_DODGE_CD;
+    s.dodgeMaxCd = SURVIVOR_DODGE_CD;
+    s.isSleeping = false;
+    s.path = [];
+    s.claimRoomId = null;
+    if (Math.abs(s.dodgeDirX) > 0.1) s.facing = s.dodgeDirX > 0 ? 1 : -1;
+    s.aimAngle = Math.atan2(s.dodgeDirY, s.dodgeDirX);
+
+    if (s.isPlayer) {
+      this.audio.play('dodgeWhoosh', 0.9);
+    }
+    this.spawnParticles(s.x, s.y - 4, '#38bdf8', 7, 110);
+
+    // Check imminent telegraph evasion -> immediate Perfect Dodge reward!
+    let perfectThreatX: number | null = null;
+    let perfectThreatY: number | null = null;
+    const m = this.monster;
+    if (
+      m &&
+      m.hp > 0 &&
+      m.atkPhase === 'windup' &&
+      (m.atkPhaseT ?? 1) <= 0.25 &&
+      m.atkTargetType === 'survivor' &&
+      Math.hypot(m.x - s.x, m.y - s.y) <= 78
+    ) {
+      perfectThreatX = m.x;
+      perfectThreatY = m.y;
+    } else {
+      for (let zi = 0; zi < this.zombies.length; zi++) {
+        const z = this.zombies[zi];
+        if (
+          z.alive &&
+          z.atkPhase === 'windup' &&
+          (z.atkPhaseT ?? 1) <= 0.26 &&
+          Math.hypot(z.x - s.x, z.y - s.y) <= 60
+        ) {
+          perfectThreatX = z.x;
+          perfectThreatY = z.y;
+          break;
+        }
+      }
+    }
+    if (perfectThreatX !== null && perfectThreatY !== null && s.isPlayer) {
+      this.triggerPerfectDodge('survivor', perfectThreatX, perfectThreatY);
+    }
+  }
+
+  private triggerMonsterDodge(m: Monster): void {
+    if (m.hp <= 0 || this.phase === 'PREP' || m.stunT > 0 || (m.dodgeCd ?? 0) > 0 || (m.dodgeT ?? 0) > 0) {
+      return;
+    }
+
+    let dx = m.vx;
+    let dy = m.vy;
+    let mag = Math.hypot(dx, dy);
+    if (mag < 0.15) {
+      // Sidestep perpendicular to facing or away from nearest Hell Demon
+      const nearestThreat = this.hellZone.hasActiveTelegraphThreatening(m.x, m.y);
+      if (nearestThreat) {
+        dx = m.facing >= 0 ? -0.4 : 0.4;
+        dy = Math.random() < 0.5 ? 0.92 : -0.92;
+        mag = Math.hypot(dx, dy);
+      } else {
+        dx = m.facing >= 0 ? 1 : -1;
+        dy = 0;
+        mag = 1;
+      }
+    }
+
+    m.dodgeDirX = dx / mag;
+    m.dodgeDirY = dy / mag;
+    m.dodgeT = MONSTER_DODGE_DUR;
+    m.dodgeIframeT = MONSTER_DODGE_IFRAMES;
+    m.dodgeCd = MONSTER_DODGE_CD;
+    m.dodgeMaxCd = MONSTER_DODGE_CD;
+    // Allow dodge-canceling a windup for responsive action-combat feel
+    if (m.atkPhase === 'windup') {
+      m.atkPhase = 'idle';
+      m.atkPhaseT = 0;
+      m.atkTargetType = null;
+      m.atkTargetId = null;
+    }
+    if (Math.abs(m.dodgeDirX) > 0.1) m.facing = m.dodgeDirX > 0 ? 1 : -1;
+
+    if (m.isPlayer) {
+      this.audio.play('dodgeWhoosh', 1.0);
+    }
+    this.spawnParticles(m.x, m.y - 10, '#f43f5e', 9, 130);
+
+    // Check imminent telegraph evasion (Hell Demon blade, turret lock-on, or incoming projectile)
+    let perfectThreatX: number | null = null;
+    let perfectThreatY: number | null = null;
+    if (this.hellZone.tryClaimImminentTelegraphDodge(m.x, m.y)) {
+      perfectThreatX = m.x + m.facing * 28;
+      perfectThreatY = m.y;
+    } else {
+      for (let ri = 0; ri < this.rooms.length && perfectThreatX === null; ri++) {
+        const rm = this.rooms[ri];
+        for (let si = 0; si < rm.slots.length; si++) {
+          const sl = rm.slots[si];
+          const b = sl.building;
+          if (
+            b &&
+            b.kind === 'turret' &&
+            (b.lockT ?? 0) >= 0.22 &&
+            Math.hypot((b.lockTx ?? -9999) - m.x, (b.lockTy ?? -9999) - (m.y - 12)) <= 48
+          ) {
+            b.lockT = 0; // Evaded lock-on breaks turret tracking briefly!
+            perfectThreatX = sl.x;
+            perfectThreatY = sl.y;
+            break;
+          }
+        }
+      }
+      if (perfectThreatX === null) {
+        for (let pi = 0; pi < this.projectiles.length; pi++) {
+          const p = this.projectiles[pi];
+          if (
+            !this.crateTargetedProjectiles.has(p) &&
+            !this.pvpTargetedProjectiles.has(p) &&
+            p.targetZombieId === undefined &&
+            Math.hypot(p.x - m.x, p.y - (m.y - 10)) <= 62
+          ) {
+            perfectThreatX = p.x;
+            perfectThreatY = p.y;
+            break;
+          }
+        }
+      }
+    }
+    if (perfectThreatX !== null && perfectThreatY !== null && m.isPlayer) {
+      this.triggerPerfectDodge('monster', perfectThreatX, perfectThreatY);
+    }
+  }
+
+  private triggerPerfectDodge(role: 'survivor' | 'monster', threatX: number, threatY: number): void {
+    const isPlayerActor =
+      (role === 'survivor' && this.playerRole === 'survivor') ||
+      (role === 'monster' && this.playerRole === 'monster');
+
+    if (role === 'survivor') {
+      const s = this.getPlayerSurvivor();
+      if (!s || !s.alive || (s.perfectFlashT ?? 0) > 0.35) return;
+      s.perfectBuffT = PERFECT_DODGE_BUFF_DUR;
+      s.perfectFlashT = 0.65;
+      s.dodgeCd = Math.min(s.dodgeCd ?? SURVIVOR_DODGE_CD, SURVIVOR_DODGE_CD * 0.5);
+      s.shootCd = 0; // Instant counter-shot ready!
+      this.shockwaves.push({
+        x: s.x,
+        y: s.y - 6,
+        r: 10,
+        maxR: 78,
+        col: '#38bdf8',
+        a: 0.95,
+      });
+      this.slashArcs.push({
+        x: s.x,
+        y: s.y - 8,
+        ang: Math.atan2(threatY - s.y, threatX - s.x),
+        life: 0.28,
+        maxLife: 0.28,
+        col: '#38bdf8',
+        radius: 34,
+        spread: 1.5,
+        kind: 'perfect',
+      });
+      this.spawnParticles(s.x, s.y - 8, '#38bdf8', 14, 165);
+      this.spawnParticles(s.x, s.y - 8, '#fde047', 8, 130);
+      this.spawnFloat(s.x, s.y - 36, 'PERFECT DODGE!', '#38bdf8');
+    } else {
+      const m = this.monster;
+      if (!m || m.hp <= 0 || (m.perfectFlashT ?? 0) > 0.35) return;
+      m.perfectBuffT = PERFECT_DODGE_BUFF_DUR;
+      m.perfectFlashT = 0.65;
+      m.dodgeCd = Math.min(m.dodgeCd ?? MONSTER_DODGE_CD, MONSTER_DODGE_CD * 0.5);
+      m.atkCd = 0; // Instant counter-claw ready!
+      this.shockwaves.push({
+        x: m.x,
+        y: m.y - 10,
+        r: 12,
+        maxR: 92,
+        col: '#fbbf24',
+        a: 0.95,
+      });
+      this.slashArcs.push({
+        x: m.x,
+        y: m.y - 10,
+        ang: Math.atan2(threatY - m.y, threatX - m.x),
+        life: 0.28,
+        maxLife: 0.28,
+        col: '#fbbf24',
+        radius: 42,
+        spread: 1.55,
+        kind: 'perfect',
+      });
+      this.spawnParticles(m.x, m.y - 10, '#fbbf24', 14, 175);
+      this.spawnParticles(m.x, m.y - 10, '#38bdf8', 8, 145);
+      this.spawnFloat(m.x, m.y - 42, 'PERFECT DODGE!', '#fde047');
+    }
+
+    if (isPlayerActor) {
+      this.slowMoTimer = PERFECT_DODGE_SLOWMO_DUR;
+      this.perfectDodgeFlash = 1.0;
+      this.shake = Math.max(this.shake, 4.5);
+      this.audio.play('perfectDodge', 1.0);
+    }
+  }
+
+  /**
+   * Phase 1 of Heavy Juggernaut Melee: initiates a coiled claw windup with locked heading,
+   * anticipation glint, and audio snarl before resolving the thunderous cleave impact.
+   */
   private monsterTryAttack(manual: boolean): void {
     const m = this.monster;
     if (!m || m.hp <= 0 || this.phase === 'PREP' || m.atkCd > 0) return;
+    // Watchdog: never deadlock if atkPhaseT already drained
+    if (m.atkPhase && m.atkPhase !== 'idle') {
+      if ((m.atkPhaseT ?? 0) <= 0) {
+        m.atkPhase = 'idle';
+        m.atkPhaseT = 0;
+        m.atkTargetType = null;
+        m.atkTargetId = null;
+      } else {
+        return;
+      }
+    }
 
     const frenzy = m.skills.frenzy.act > 0;
-    const baseCd = Config.MONSTERS[Math.min(m.lv, Config.MONSTERS.length - 1)].atkCd;
-    const slowMult = m.slowT > 0 ? 1 / Math.max(0.45, 1 - m.slowPct) : 1;
-    const cd =
-      (frenzy ? baseCd * 0.58 : baseCd) *
-      slowMult *
-      this.monsterSkillEngine.getAttackCooldownMultiplier() *
-      this.monsterRaceEngine.getAttackCooldownMultiplier();
-    const dmg = Math.round(m.dmg * (frenzy ? 1.25 : 1));
-    const doorDmg = dmg;
+    const doorWindupDur = frenzy ? 0.1 : MONSTER_WINDUP_DUR;
+    const survivorWindupDur = frenzy ? 0.26 : MONSTER_SURVIVOR_WINDUP_DUR;
 
-    // 1. Check vulnerable survivors in melee range
+    // 1. Check vulnerable survivors in melee range (never hijack through closed doors!)
+    let bestSurv: Survivor | null = null;
+    let bestSurvDist = 58;
     for (let si = 0; si < this.survivors.length; si++) {
       const s = this.survivors[si];
       if (!s.alive) continue;
       const inSafeRoom = this.inOwnRoom(s) && s.roomId !== null && !this.rooms[s.roomId].doorBroken;
       if (inSafeRoom || (this.phase === 'DAY' && this.inOwnRoom(s))) continue;
-
-      if (Math.hypot(s.x - m.x, s.y - m.y) <= 50) {
-        m.atkCd = cd;
-        m.atkAnimT = 0.28;
-        m.facing = s.x >= m.x ? 1 : -1;
-        const lDist = Math.max(1, Math.hypot(s.x - m.x, s.y - m.y));
-        const dirX = (s.x - m.x) / lDist;
-        const dirY = (s.y - m.y) / lDist;
-        m.lungeX = dirX * 18;
-        m.lungeY = dirY * 18;
-        if (lDist > 22) {
-          this.nav.moveWithCollision(m, dirX * 3.5, dirY * 3.5, this.rooms, true);
-        }
-        const hitDmg = Math.round(
-          dmg * this.monsterRaceEngine.consumeFalseSkinStrikeMultiplier(m, this.monsterRaceHooks),
-        );
-        s.hp -= hitDmg;
-        s.hitT = 0.28;
-        this.monsterSkillEngine.applyMeleeLifesteal(m, hitDmg);
-        this.monsterRaceEngine.onSurvivorHit();
-        this.audio.play('bang');
-        this.shake = Math.max(this.shake, 5.2);
-        this.hitstopTimer = Math.max(this.hitstopTimer, 0.035);
-        this.slashArcs.push({
-          x: s.x,
-          y: s.y - 10,
-          ang: Math.atan2(s.y - m.y, s.x - m.x),
-          life: 0.22,
-          maxLife: 0.22,
-        });
-        this.spawnParticles(s.x, s.y, '#ef4444', 10, 110);
-        this.spawnFloat(s.x, s.y - 24, `-${hitDmg}`, '#fb7185');
-        this.addMonsterXp(Config.MONSTER_KILL_XP);
-        if (m.isPlayer) this.stats.dmg += hitDmg;
-
-        if (s.hp <= 0) {
-          this.stats.kills++;
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
-          this.spawnFloat(s.x, s.y - 32, `${s.name} ELIMINATED!`, '#f43f5e');
-          this.onEventFeed?.(`${s.name} was eliminated!`, 'danger');
-          this.eliminateSurvivor(s, 'You were caught by the nightmare.');
-        }
-        return;
+      if (this.isSurvivorProtectedFromPoint(s, m.x, m.y)) continue;
+      const sd = Math.hypot(s.x - m.x, s.y - m.y);
+      if (sd <= bestSurvDist) {
+        bestSurvDist = sd;
+        bestSurv = s;
       }
+    }
+    if (bestSurv) {
+      m.atkPhase = 'windup';
+      m.atkWindupDur = survivorWindupDur;
+      m.atkPhaseT = survivorWindupDur;
+      m.atkHeading = Math.atan2(bestSurv.y - m.y, bestSurv.x - m.x);
+      m.facing = bestSurv.x >= m.x ? 1 : -1;
+      m.atkTargetType = 'survivor';
+      m.atkTargetId = bestSurv.id;
+      m.atkManual = manual;
+      const prox = m.isPlayer ? 0.9 : Math.max(0.35, this.getMonsterThreatProximity());
+      this.audio.play('clawWindup', prox);
+      return;
     }
 
     // 1b. Check Hell Zone Demons in melee range (active in DAY and NIGHT)
+    const baseCd = Config.MONSTERS[Math.min(m.lv, Config.MONSTERS.length - 1)].atkCd;
+    const atkSlow = m.slowT > 0 ? Math.min(MONSTER_FROST_ATK_SLOW_CAP, m.slowPct) : 0;
+    const slowMult = 1 / Math.max(0.75, 1 - atkSlow);
+    const cd =
+      (frenzy ? baseCd * 0.58 : baseCd) *
+      slowMult *
+      this.monsterSkillEngine.getAttackCooldownMultiplier() *
+      this.monsterRaceEngine.getAttackCooldownMultiplier();
+    const perfectBonus = (m.perfectBuffT ?? 0) > 0;
+    const dmg = Math.round(
+      m.dmg * (frenzy ? 1.25 : 1) * (perfectBonus ? PERFECT_DODGE_DMG_MULT : 1),
+    );
     if (
       this.hellZone.tryMonsterAttackDemon(
         m,
@@ -3406,10 +4042,16 @@ export class GameEngine implements WorldView {
         this.hellZoneHooks,
       )
     ) {
+      if (perfectBonus) {
+        m.perfectBuffT = 0;
+        this.spawnFloat(m.x, m.y - 40, 'COUNTER CRIT!', '#38bdf8');
+      }
+      m.outOfCombatT = 0;
       return;
     }
 
-    // 2. Check room doors (only during NIGHT)
+    // 2. Check ALL intact room doors during NIGHT using exact 2-tile Door AABB distance
+    //    (Never skip unowned closed doors — nav.ts treats every intact door as physically solid!)
     if (this.phase === 'NIGHT') {
       const baitDoorFilter =
         !m.isPlayer &&
@@ -3418,125 +4060,368 @@ export class GameEngine implements WorldView {
         this.bloodBait.timer > 0
           ? this.bloodBait.roomId
           : null;
+      let bestDoorRm: Room | null = null;
+      let bestDoorDist = m.radius + 44;
       for (let ri = 0; ri < this.rooms.length; ri++) {
         const rm = this.rooms[ri];
-        if (rm.doorBroken || rm.ownerId === null) continue;
+        if (rm.doorBroken) continue;
         if (baitDoorFilter !== null && rm.id !== baitDoorFilter) continue;
-        if (Math.hypot(rm.door.x - m.x, rm.door.y - m.y) <= 66) {
-          m.atkCd = cd;
-          m.atkAnimT = 0.28;
-          m.facing = rm.door.x >= m.x ? 1 : -1;
-          const dDist = Math.max(1, Math.hypot(rm.door.x - m.x, rm.door.y - m.y));
-          const dirX = (rm.door.x - m.x) / dDist;
-          const dirY = (rm.door.y - m.y) / dDist;
-          m.lungeX = dirX * 20;
-          m.lungeY = dirY * 20;
-          // Zero backward pushback on door attack; reset stuck timer so watchdog never snaps back
-          m.stuckTimer = 0;
-          m.lastCheckX = m.x;
-          m.lastCheckY = m.y;
-
-          const ambushDoorMult = this.monsterRaceEngine.consumeFalseSkinStrikeMultiplier(
-            m,
-            this.monsterRaceHooks,
-          );
-          const doorStrike = this.monsterSkillEngine.rollDoorStrike(
-            Math.round(doorDmg * ambushDoorMult),
-          );
-          let actualDoorDmg = doorStrike.dmg;
-          let siegeProc = false;
-          if (m.evolutions.includes('siege_breaker')) {
-            m.siegeHitCount += 1;
-            if (m.siegeHitCount % 4 === 0) {
-              actualDoorDmg *= 2;
-              siegeProc = true;
-            }
-          }
-          if (doorStrike.isCrit) {
-            this.spawnFloat(rm.door.x, rm.door.y - 44, 'CRUSHING BLOW 2.5X!', '#fb923c');
-          }
-
-          rm.doorHp = Math.max(0, rm.doorHp - actualDoorDmg);
-          this.monsterSkillEngine.applyMeleeLifesteal(m, actualDoorDmg);
-          this.monsterRaceEngine.onMonsterDoorHit(rm, actualDoorDmg);
-          rm.doorFlash = 1;
-          rm.doorRecoil = 1;
-
-          const pSurv = this.getPlayerSurvivor();
-          let owner: Survivor | null = null;
-          for (let si = 0; si < this.survivors.length; si++) {
-            if (this.survivors[si].id === rm.ownerId) {
-              owner = this.survivors[si];
-              break;
-            }
-          }
-          const ownerLabel = owner ? (owner.isPlayer ? 'YOUR' : `${owner.name}'s`) : 'a';
-          const isPlayerRoom = Boolean(pSurv && pSurv.roomId === rm.id);
-          const distToPlayer = pSurv ? Math.hypot(rm.door.x - pSurv.x, rm.door.y - pSurv.y) : 0;
-          const soundIntensity =
-            m.isPlayer || isPlayerRoom
-              ? 1.0
-              : Math.max(0.22, 1 - distToPlayer / 680);
-
-          if (isPlayerRoom && pSurv) {
-            const kdx = pSurv.x - rm.door.x;
-            const kdy = pSurv.y - rm.door.y;
-            const kd = Math.max(1, Math.hypot(kdx, kdy));
-            this.shakeDirX = (kdx / kd) * (siegeProc ? 10 : 6);
-            this.shakeDirY = (kdy / kd) * (siegeProc ? 10 : 6);
-            this.doorThreatFlash = 1.0;
-          }
-
-          if (siegeProc) {
-            this.defenderShakeT = 0.45;
-            this.shake = Math.max(this.shake, isPlayerRoom || m.isPlayer ? 8.5 : 5.0);
-            this.spawnFloat(rm.door.x, rm.door.y - 38, 'SIEGE BREAKER 2X!', '#f43f5e');
-          } else {
-            this.shake = Math.max(
-              this.shake,
-              isPlayerRoom || m.isPlayer ? 5.2 : distToPlayer < 360 ? 2.8 : 0,
-            );
-          }
-          this.slashArcs.push({
-            x: rm.door.x,
-            y: rm.door.y,
-            ang: Math.atan2(rm.door.y - m.y, rm.door.x - m.x),
-            life: 0.24,
-            maxLife: 0.24,
-          });
-          // Flying wood splinters or metal sparks based on door tier
-          const sparkCol = rm.doorLv >= 2 ? '#fde047' : '#d97706';
-          this.spawnParticles(rm.door.x, rm.door.y, sparkCol, 6, 105);
-          this.spawnParticles(rm.door.x, rm.door.y, '#fb923c', 5, 85);
-          this.spawnFloat(rm.door.x, rm.door.y - 24, `-${actualDoorDmg}`, '#fda4af');
-          this.addMonsterXp(Config.MONSTER_DOOR_XP);
-          if (m.isPlayer) this.stats.dmg += actualDoorDmg;
-
-          if (rm.doorHp <= 0) {
-            rm.doorBroken = true;
-            if (m.isPlayer) {
-              this.stats.doorsBreached += 1;
-            }
-            this.audio.play('breach', soundIntensity);
-            this.shake = 12;
-            if (isPlayerRoom) this.doorThreatFlash = 1.0;
-            this.hitstopTimer = Math.max(this.hitstopTimer, 0.06);
-            this.spawnParticles(rm.door.x, rm.door.y, '#fbbf24', 16, 145);
-            this.spawnFloat(rm.door.x, rm.door.y - 32, 'DOOR BREACHED!', '#f43f5e');
-            this.onEventFeed?.(`${ownerLabel} door was BREACHED!`, 'danger');
-          } else {
-            this.audio.play('bang', soundIntensity);
-            if (this.doorFeedCd[rm.id] <= 0) {
-              this.doorFeedCd[rm.id] = 4.5;
-              this.onEventFeed?.(`${m.name} is attacking ${ownerLabel} door!`, 'warn');
-            }
-          }
-          return;
+        const dBox = this.distanceToDoorBox(rm, m.x, m.y);
+        if (dBox <= bestDoorDist) {
+          bestDoorDist = dBox;
+          bestDoorRm = rm;
         }
+      }
+      if (bestDoorRm) {
+        m.atkPhase = 'windup';
+        m.atkWindupDur = doorWindupDur;
+        m.atkPhaseT = doorWindupDur;
+        m.atkHeading = Math.atan2(bestDoorRm.door.y - m.y, bestDoorRm.door.x - m.x);
+        m.facing = bestDoorRm.door.x >= m.x ? 1 : -1;
+        m.atkTargetType = 'door';
+        m.atkTargetId = bestDoorRm.id;
+        m.atkManual = manual;
+        m.siegeArmorT = Math.max(m.siegeArmorT ?? 0, 1.6);
+        const prox = m.isPlayer ? 0.85 : Math.max(0.24, this.getMonsterThreatProximity());
+        this.audio.play('clawWindup', prox);
+        return;
       }
     } else if (manual && m.isPlayer) {
       this.spawnFloat(m.x, m.y - 30, 'DOORS LOCKED AT DAWN!', '#fde047');
     }
+  }
+
+  /**
+   * Phase 2 of Heavy Juggernaut Melee: resolves the committed claw cleave impact after windup,
+   * applying forward lunge momentum, scaled hit-stop (55-75ms), progressive door stress, and recoil.
+   */
+  private resolveMonsterCleave(): void {
+    const m = this.monster;
+    if (!m || m.hp <= 0) return;
+
+    const frenzy = m.skills.frenzy.act > 0;
+    const baseCd = Config.MONSTERS[Math.min(m.lv, Config.MONSTERS.length - 1)].atkCd;
+    const atkSlow = m.slowT > 0 ? Math.min(MONSTER_FROST_ATK_SLOW_CAP, m.slowPct) : 0;
+    const slowMult = 1 / Math.max(0.75, 1 - atkSlow);
+    const cd =
+      (frenzy ? baseCd * 0.58 : baseCd) *
+      slowMult *
+      this.monsterSkillEngine.getAttackCooldownMultiplier() *
+      this.monsterRaceEngine.getAttackCooldownMultiplier();
+    const dmg = Math.round(m.dmg * (frenzy ? 1.25 : 1));
+    const heading = m.atkHeading ?? (m.facing >= 0 ? 0 : Math.PI);
+    const dirX = Math.cos(heading);
+    const dirY = Math.sin(heading);
+
+    m.atkCd = cd;
+    m.atkAnimT = 0.28;
+    m.outOfCombatT = 0;
+
+    // 1. Prioritize any vulnerable survivor within heavy cleave arc (respects closed doors & dodge i-frames!)
+    let hitSurvivor: Survivor | null = null;
+    if (m.atkTargetType === 'survivor' && typeof m.atkTargetId === 'string') {
+      for (let si = 0; si < this.survivors.length; si++) {
+        const s = this.survivors[si];
+        if (s.id === m.atkTargetId && s.alive) {
+          const inSafeRoom = this.inOwnRoom(s) && s.roomId !== null && !this.rooms[s.roomId].doorBroken;
+          if (
+            !inSafeRoom &&
+            !(this.phase === 'DAY' && this.inOwnRoom(s)) &&
+            !this.isSurvivorProtectedFromPoint(s, m.x, m.y) &&
+            Math.hypot(s.x - m.x, s.y - m.y) <= 68
+          ) {
+            hitSurvivor = s;
+          }
+          break;
+        }
+      }
+    }
+    if (!hitSurvivor) {
+      for (let si = 0; si < this.survivors.length; si++) {
+        const s = this.survivors[si];
+        if (!s.alive) continue;
+        const inSafeRoom = this.inOwnRoom(s) && s.roomId !== null && !this.rooms[s.roomId].doorBroken;
+        if (
+          inSafeRoom ||
+          (this.phase === 'DAY' && this.inOwnRoom(s)) ||
+          this.isSurvivorProtectedFromPoint(s, m.x, m.y)
+        ) {
+          continue;
+        }
+        if (Math.hypot(s.x - m.x, s.y - m.y) <= 60) {
+          hitSurvivor = s;
+          break;
+        }
+      }
+    }
+
+    if (hitSurvivor) {
+      const s = hitSurvivor;
+      m.facing = s.x >= m.x ? 1 : -1;
+      const lDist = Math.max(1, Math.hypot(s.x - m.x, s.y - m.y));
+      const sDirX = (s.x - m.x) / lDist;
+      const sDirY = (s.y - m.y) / lDist;
+      m.lungeX = sDirX * 22;
+      m.lungeY = sDirY * 22;
+
+      // Skill-based Timed Dodge I-Frame Check!
+      if ((s.dodgeIframeT ?? 0) > 0) {
+        this.slashArcs.push({
+          x: s.x,
+          y: s.y - 10,
+          ang: Math.atan2(s.y - m.y, s.x - m.x),
+          life: 0.24,
+          maxLife: 0.24,
+          kind: 'claw',
+        });
+        if (s.isPlayer) {
+          this.triggerPerfectDodge('survivor', m.x, m.y);
+        } else {
+          this.spawnFloat(s.x, s.y - 26, 'EVADED!', '#38bdf8');
+        }
+        return;
+      }
+
+      if (lDist > 20) {
+        this.nav.moveWithCollision(m, sDirX * 12, sDirY * 12, this.rooms, true);
+      }
+      const perfectEmpower = (m.perfectBuffT ?? 0) > 0;
+      const counterMult = perfectEmpower ? PERFECT_DODGE_DMG_MULT : 1;
+      if (perfectEmpower) {
+        m.perfectBuffT = 0;
+        this.spawnFloat(m.x, m.y - 40, 'COUNTER CRIT!', '#fde047');
+      }
+      const hitDmg = Math.round(
+        dmg *
+          counterMult *
+          this.monsterRaceEngine.consumeFalseSkinStrikeMultiplier(m, this.monsterRaceHooks),
+      );
+      s.hp -= hitDmg;
+      s.hitT = 0.3;
+      // Weighted knockback impulse on survivor hit
+      this.nav.moveWithCollision(s, sDirX * 16, sDirY * 16, this.rooms, false);
+      this.monsterSkillEngine.applyMeleeLifesteal(m, hitDmg);
+      this.monsterRaceEngine.onSurvivorHit();
+      this.audio.play('bang', 1.05);
+      this.shake = Math.max(this.shake, 7.2);
+      this.shakeDirX = sDirX * 5.5;
+      this.shakeDirY = sDirY * 5.5;
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.075);
+      this.slashArcs.push({
+        x: s.x,
+        y: s.y - 10,
+        ang: Math.atan2(s.y - m.y, s.x - m.x),
+        life: 0.26,
+        maxLife: 0.26,
+        col: perfectEmpower ? '#fbbf24' : undefined,
+        kind: perfectEmpower ? 'perfect' : 'claw',
+      });
+      this.spawnParticles(s.x, s.y, perfectEmpower ? '#fbbf24' : '#ef4444', 12, 125);
+      this.spawnFloat(s.x, s.y - 24, `-${hitDmg}`, perfectEmpower ? '#fde047' : '#fb7185');
+      this.addMonsterXp(Config.MONSTER_KILL_XP);
+      if (m.isPlayer) this.stats.dmg += hitDmg;
+
+      if (s.hp <= 0) {
+        this.stats.kills++;
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.085);
+        this.spawnFloat(s.x, s.y - 32, `${s.name} ELIMINATED!`, '#f43f5e');
+        this.onEventFeed?.(`${s.name} was eliminated!`, 'danger');
+        this.eliminateSurvivor(s, 'You were caught by the nightmare.');
+      }
+      return;
+    }
+
+    // 2. Resolve Door Cleave (NIGHT only) — exact 2-tile Door AABB reach across ALL 4 doors
+    if (this.phase === 'NIGHT') {
+      const resolveReach = m.radius + 58;
+      let targetRm: Room | null = null;
+      if (m.atkTargetType === 'door' && typeof m.atkTargetId === 'number') {
+        const cand = this.rooms[m.atkTargetId];
+        if (cand && !cand.doorBroken && this.distanceToDoorBox(cand, m.x, m.y) <= resolveReach) {
+          targetRm = cand;
+        }
+      }
+      if (!targetRm) {
+        let bestDist = resolveReach;
+        for (let ri = 0; ri < this.rooms.length; ri++) {
+          const rm = this.rooms[ri];
+          if (rm.doorBroken) continue;
+          const dBox = this.distanceToDoorBox(rm, m.x, m.y);
+          if (dBox <= bestDist) {
+            bestDist = dBox;
+            targetRm = rm;
+          }
+        }
+      }
+
+      if (targetRm) {
+        const rm = targetRm;
+        m.facing = rm.door.x >= m.x ? 1 : -1;
+        const dDist = Math.max(1, Math.hypot(rm.door.x - m.x, rm.door.y - m.y));
+        const dDirX = (rm.door.x - m.x) / dDist;
+        const dDirY = (rm.door.y - m.y) / dDist;
+        m.lungeX = dDirX * 24;
+        m.lungeY = dDirY * 24;
+        m.siegeArmorT = 1.75;
+        m.stuckTimer = 0;
+        m.lastCheckX = m.x;
+        m.lastCheckY = m.y;
+
+        const perfectEmpower = (m.perfectBuffT ?? 0) > 0;
+        const counterMult = perfectEmpower ? PERFECT_DODGE_DMG_MULT : 1;
+        if (perfectEmpower) {
+          m.perfectBuffT = 0;
+          this.spawnFloat(rm.door.x, rm.door.y - 48, 'COUNTER SLAM!', '#fde047');
+        }
+
+        const ambushDoorMult = this.monsterRaceEngine.consumeFalseSkinStrikeMultiplier(
+          m,
+          this.monsterRaceHooks,
+        );
+        const doorStrike = this.monsterSkillEngine.rollDoorStrike(
+          Math.round(dmg * ambushDoorMult * counterMult),
+        );
+        let actualDoorDmg = doorStrike.dmg;
+        let siegeProc = false;
+        if (m.evolutions.includes('siege_breaker')) {
+          m.siegeHitCount += 1;
+          if (m.siegeHitCount % 4 === 0) {
+            actualDoorDmg *= 2;
+            siegeProc = true;
+          }
+        }
+        if (doorStrike.isCrit) {
+          this.spawnFloat(rm.door.x, rm.door.y - 44, 'CRUSHING BLOW 2.5X!', '#fb923c');
+        }
+
+        const prevRatio = rm.doorHp / Math.max(1, rm.doorMaxHp);
+        rm.doorHp = Math.max(0, rm.doorHp - actualDoorDmg);
+        const nextRatio = rm.doorHp / Math.max(1, rm.doorMaxHp);
+        // Suppress late-game stacked Repair Drone out-healing while door is actively besieged
+        rm.doorSuppressedT = 2.5;
+        this.monsterSkillEngine.applyMeleeLifesteal(m, actualDoorDmg);
+        this.monsterRaceEngine.onMonsterDoorHit(rm, actualDoorDmg);
+        rm.doorFlash = 1;
+        rm.doorRecoil = 1;
+        rm.doorStressPulse = 1;
+
+        const pSurv = this.getPlayerSurvivor();
+        let owner: Survivor | null = null;
+        for (let si = 0; si < this.survivors.length; si++) {
+          if (this.survivors[si].id === rm.ownerId) {
+            owner = this.survivors[si];
+            break;
+          }
+        }
+        const ownerLabel = owner ? (owner.isPlayer ? 'YOUR' : `${owner.name}'s`) : `Room #${rm.id + 1}`;
+        const isPlayerRoom = Boolean(pSurv && pSurv.roomId === rm.id);
+        const distToPlayer = pSurv ? Math.hypot(rm.door.x - pSurv.x, rm.door.y - pSurv.y) : 0;
+        const soundIntensity =
+          m.isPlayer || isPlayerRoom
+            ? 1.0
+            : Math.max(0.22, 1 - distToPlayer / 680);
+
+        // Directional recoil punch for both Monster player and room defender
+        if (isPlayerRoom || m.isPlayer) {
+          const punchAmp = siegeProc ? 9.5 : nextRatio < 0.3 ? 7.2 : 5.5;
+          this.shakeDirX = dDirX * punchAmp;
+          this.shakeDirY = dDirY * punchAmp;
+          if (isPlayerRoom) this.doorThreatFlash = 1.0;
+        }
+
+        if (siegeProc) {
+          this.defenderShakeT = 0.45;
+          this.shake = Math.max(this.shake, isPlayerRoom || m.isPlayer ? 9.5 : 5.2);
+          this.spawnFloat(rm.door.x, rm.door.y - 38, 'SIEGE BREAKER 2X!', '#f43f5e');
+        } else {
+          const stressShake = nextRatio < 0.25 ? 7.4 : nextRatio < 0.5 ? 6.4 : 5.6;
+          this.shake = Math.max(
+            this.shake,
+            isPlayerRoom || m.isPlayer ? stressShake : distToPlayer < 360 ? 3.0 : 0,
+          );
+        }
+
+        // Targeted 55ms hit-stop on heavy door slams (when player is Monster or defender)
+        if (m.isPlayer || isPlayerRoom) {
+          this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
+        }
+
+        this.slashArcs.push({
+          x: rm.door.x,
+          y: rm.door.y,
+          ang: Math.atan2(rm.door.y - m.y, rm.door.x - m.x),
+          life: 0.26,
+          maxLife: 0.26,
+          col: perfectEmpower ? '#fbbf24' : undefined,
+          kind: perfectEmpower ? 'perfect' : 'claw',
+        });
+        this.shockwaves.push({
+          x: rm.door.x,
+          y: rm.door.y,
+          r: 8,
+          maxR: nextRatio < 0.35 ? 48 : 34,
+          col: nextRatio < 0.35 ? '#f43f5e' : '#fb923c',
+          a: 0.72,
+        });
+        // Flying wood splinters or hot steel sparks scaled to fracture state
+        const sparkCol = rm.doorLv >= 2 ? '#fde047' : '#d97706';
+        this.spawnParticles(rm.door.x, rm.door.y, sparkCol, nextRatio < 0.5 ? 9 : 6, 120);
+        this.spawnParticles(rm.door.x, rm.door.y, '#fb923c', 6, 95);
+        if (nextRatio < 0.5) {
+          this.spawnParticles(rm.door.x, rm.door.y, '#f43f5e', 4, 110);
+        }
+        this.spawnFloat(rm.door.x, rm.door.y - 24, `-${actualDoorDmg}`, '#fda4af');
+        this.addMonsterXp(Config.MONSTER_DOOR_XP);
+        if (m.isPlayer) this.stats.dmg += actualDoorDmg;
+
+        if (rm.doorHp <= 0) {
+          rm.doorBroken = true;
+          if (m.isPlayer) {
+            this.stats.doorsBreached += 1;
+          }
+          this.audio.play('breach', soundIntensity);
+          this.shake = 13.5;
+          if (isPlayerRoom) this.doorThreatFlash = 1.0;
+          this.hitstopTimer = Math.max(this.hitstopTimer, 0.075);
+          this.shockwaves.push({
+            x: rm.door.x,
+            y: rm.door.y,
+            r: 12,
+            maxR: 92,
+            col: '#f43f5e',
+            a: 0.95,
+          });
+          this.spawnParticles(rm.door.x, rm.door.y, '#fbbf24', 18, 165);
+          this.spawnParticles(rm.door.x, rm.door.y, '#f43f5e', 10, 145);
+          this.spawnFloat(rm.door.x, rm.door.y - 32, 'DOOR BREACHED!', '#f43f5e');
+          this.onEventFeed?.(`${ownerLabel} door was BREACHED!`, 'danger');
+        } else {
+          this.audio.play('bang', soundIntensity);
+          // Strained metallic groan when crossing fracture thresholds or critically damaged
+          if ((prevRatio >= 0.5 && nextRatio < 0.5) || (prevRatio >= 0.25 && nextRatio < 0.25) || nextRatio < 0.3) {
+            this.audio.play('doorGroan', soundIntensity * 0.85);
+          }
+          if (this.doorFeedCd[rm.id] <= 0) {
+            this.doorFeedCd[rm.id] = 4.5;
+            this.onEventFeed?.(`${m.name} is attacking ${ownerLabel} door!`, 'warn');
+          }
+        }
+        return;
+      }
+    }
+
+    // Whiffed heavy cleave (target stepped away during windup): still show weighty lunge & slash arc
+    m.lungeX = dirX * 14;
+    m.lungeY = dirY * 14;
+    this.nav.moveWithCollision(m, dirX * 10, dirY * 10, this.rooms, true);
+    this.slashArcs.push({
+      x: m.x + dirX * 26,
+      y: m.y + dirY * 26,
+      ang: heading,
+      life: 0.2,
+      maxLife: 0.2,
+      kind: 'claw',
+    });
   }
 
   private getMonsterNextLevelXp(lv: number): number {
@@ -3556,9 +4441,10 @@ export class GameEngine implements WorldView {
       m.xp -= need;
       m.lv++;
       const cfg = Config.MONSTERS[Math.min(m.lv, Config.MONSTERS.length - 1)];
+      const levelMaxHp = this.getScaledMonsterLevelHp(m.lv);
       // Never full-heal on evolution: raise max HP (preserving thick_hide) and grant flat +18% heal
-      const scaledMaxHp = this.monsterSkillEngine.applyMonsterLevelMaxHp(m, cfg.hp);
-      m.hp = Math.min(scaledMaxHp, m.hp + Math.round(cfg.hp * Config.MONSTER_EVOLVE_HEAL_PCT));
+      const scaledMaxHp = this.monsterSkillEngine.applyMonsterLevelMaxHp(m, levelMaxHp);
+      m.hp = Math.min(scaledMaxHp, m.hp + Math.round(levelMaxHp * Config.MONSTER_EVOLVE_HEAL_PCT));
       m.dmg = cfg.dmg;
       m.speed = cfg.spd;
       this.monsterSkillEngine.onMonsterLevelUp(m.lv + 1);
@@ -3614,8 +4500,9 @@ export class GameEngine implements WorldView {
       if (!Number.isFinite(m.vy)) m.vy = 0;
       if (!Number.isFinite(m.lungeX)) m.lungeX = 0;
       if (!Number.isFinite(m.lungeY)) m.lungeY = 0;
-      if (!Number.isFinite(m.hp)) m.hp = Math.max(1, m.maxHp || Config.MONSTERS[0].hp);
-      if (!Number.isFinite(m.maxHp) || m.maxHp <= 0) m.maxHp = Config.MONSTERS[0].hp;
+      const fallbackMonsterHp = this.getScaledMonsterLevelHp(0);
+      if (!Number.isFinite(m.hp)) m.hp = Math.max(1, m.maxHp || fallbackMonsterHp);
+      if (!Number.isFinite(m.maxHp) || m.maxHp <= 0) m.maxHp = fallbackMonsterHp;
       if (!Number.isFinite(m.scale) || m.scale <= 0) m.scale = 1;
     }
     for (let i = 0; i < this.survivors.length; i++) {
@@ -3688,6 +4575,15 @@ export class GameEngine implements WorldView {
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       return;
+    }
+
+    if (this.perfectDodgeFlash > 0) {
+      this.perfectDodgeFlash = Math.max(0, this.perfectDodgeFlash - dt * 2.6);
+    }
+    let simDt = dt;
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - dt);
+      simDt = dt * PERFECT_DODGE_SLOWMO_SCALE;
     }
 
     this.matchTimer -= dt;
@@ -3895,13 +4791,13 @@ export class GameEngine implements WorldView {
     this.dangerIntensity += (targetDanger - this.dangerIntensity) * Math.min(1, dt * 6);
     this.audio.updateProximity(dt, prox, this.phase === 'NIGHT', true);
 
-    this.updateSurvivors(dt);
-    this.updateWoods(dt);
-    this.updateDeathEmeraldDrops(dt);
-    this.updateSupplyDropAndRuinLoot(dt);
-    this.updateRooms(dt);
+    this.updateSurvivors(simDt);
+    this.updateWoods(simDt);
+    this.updateDeathEmeraldDrops(simDt);
+    this.updateSupplyDropAndRuinLoot(simDt);
+    this.updateRooms(simDt);
     const baitActivated = updateBloodBaitSystem(
-      dt,
+      simDt,
       this.bloodBaitOrbs,
       this.bloodBait,
       this.monster,
@@ -3914,24 +4810,24 @@ export class GameEngine implements WorldView {
       this.baitNavCache.roomId = null;
       this.baitNavCache.repathT = 0;
     }
-    this.updateMonster(dt);
-    this.monsterSkillEngine.update(dt, this.monster, this.rooms, this.monsterSkillHooks);
+    this.updateMonster(simDt);
+    this.monsterSkillEngine.update(simDt, this.monster, this.rooms, this.monsterSkillHooks);
     this.monsterRaceEngine.update(
-      dt,
+      simDt,
       this.monster,
       this.survivors,
       this.rooms,
       this.monsterRaceHooks,
     );
     this.hellZone.update(
-      dt,
+      simDt,
       this.survivors,
       this.monster,
       Config.MONSTERS[Math.min(this.monster ? this.monster.lv : 0, Config.MONSTERS.length - 1)].atkCd,
       this.hasMonsterSkill('infernal_feast'),
       this.hellZoneHooks,
     );
-    this.updateProjectiles(dt);
+    this.updateProjectiles(simDt);
 
     if (this.monster && this.monster.hp <= 0) {
       this.endMatch('survivors', 'The monster was defeated! You survived the night.');
@@ -4058,6 +4954,18 @@ export class GameEngine implements WorldView {
         }
       }
       if (s.stepAudioT > 0) s.stepAudioT -= dt;
+      if ((s.panicAlertT ?? 0) > 0) s.panicAlertT = Math.max(0, (s.panicAlertT ?? 0) - dt);
+      if ((s.glanceT ?? 0) > 0) s.glanceT = Math.max(0, (s.glanceT ?? 0) - dt);
+      if ((s.dodgeCd ?? 0) > 0) s.dodgeCd = Math.max(0, (s.dodgeCd ?? 0) - dt);
+      if ((s.dodgeIframeT ?? 0) > 0) s.dodgeIframeT = Math.max(0, (s.dodgeIframeT ?? 0) - dt);
+      if ((s.perfectBuffT ?? 0) > 0) s.perfectBuffT = Math.max(0, (s.perfectBuffT ?? 0) - dt);
+      if ((s.perfectFlashT ?? 0) > 0) s.perfectFlashT = Math.max(0, (s.perfectFlashT ?? 0) - dt);
+      if (s.dodgeAfterimages && s.dodgeAfterimages.length > 0) {
+        for (let ai = s.dodgeAfterimages.length - 1; ai >= 0; ai--) {
+          s.dodgeAfterimages[ai].a -= dt * 4.5;
+          if (s.dodgeAfterimages[ai].a <= 0) s.dodgeAfterimages.splice(ai, 1);
+        }
+      }
 
       const prevX = s.x;
       const prevY = s.y;
@@ -4065,16 +4973,44 @@ export class GameEngine implements WorldView {
 
       const baseSpeed = s.isPlayer
         ? s.speed * this.getPlayerContractModifiers().moveSpeedMult
-        : s.speed;
-      const moveSpeed =
+        : Math.min(s.speed, SURVIVOR_BASE_SPEED);
+      const perfectSpeedMult = (s.perfectBuffT ?? 0) > 0 ? PERFECT_DODGE_SPEED_MULT : 1;
+      const rawMoveSpeed =
         (s.y < 0
-          ? baseSpeed * Config.WOODS_SPEED_MULT
+          ? baseSpeed * (s.isPlayer ? Config.WOODS_SPEED_MULT : 1)
           : baseSpeed * this.hellZone.getSurvivorSpeedMultiplier(s.x, s.y)) *
-        this.monsterRaceEngine.getSurvivorSpeedMultiplier(s.id);
+        this.monsterRaceEngine.getSurvivorSpeedMultiplier(s.id) *
+        perfectSpeedMult;
+      const glanceDip = !s.isPlayer && (s.glanceT ?? 0) > 0 ? 0.88 : 1;
+      const moveSpeed = s.isPlayer
+        ? rawMoveSpeed
+        : Math.min(rawMoveSpeed, SURVIVOR_BASE_SPEED) * glanceDip;
 
-      if (s.stunT > 0) {
+      if ((s.dodgeT ?? 0) > 0) {
+        s.dodgeT = Math.max(0, (s.dodgeT ?? 0) - dt);
+        wantsMove = true;
+        const dashStep = SURVIVOR_DODGE_SPEED * dt;
+        this.nav.moveWithCollision(
+          s,
+          (s.dodgeDirX ?? 0) * dashStep,
+          (s.dodgeDirY ?? 0) * dashStep,
+          this.rooms,
+          false,
+        );
+        if (s.dodgeAfterimages && s.dodgeAfterimages.length < 6) {
+          s.dodgeAfterimages.push({
+            x: s.x,
+            y: s.y,
+            ang: s.aimAngle,
+            a: 0.72,
+            col: (s.perfectBuffT ?? 0) > 0 ? '#fde047' : '#38bdf8',
+          });
+        }
+      } else if (s.stunT > 0) {
         s.vx = 0;
         s.vy = 0;
+        s.moveVelX = 0;
+        s.moveVelY = 0;
         s.path = [];
       } else if (s.path.length > 0) {
         wantsMove = true;
@@ -4082,7 +5018,7 @@ export class GameEngine implements WorldView {
         const dx = wp.x - s.x;
         const dy = wp.y - s.y;
         const d = Math.hypot(dx, dy);
-        if (d < 10) {
+        if (d < 12) {
           s.path.shift();
           if (s.path.length === 0 && s.claimRoomId !== null) {
             const rr = this.rooms[s.claimRoomId];
@@ -4091,11 +5027,32 @@ export class GameEngine implements WorldView {
             }
             s.claimRoomId = null;
           }
-        } else {
+        } else if (s.isPlayer) {
           const step = moveSpeed * dt;
           this.nav.moveWithCollision(s, (dx / d) * step, (dy / d) * step, this.rooms, false);
           if (Math.abs(dx) > 2) s.facing = dx > 0 ? 1 : -1;
           s.aimAngle = Math.atan2(dy, dx);
+        } else {
+          // Humanized momentum-smoothed path steering for bots (eliminates rigid 90-degree tile snaps)
+          const desVx = (dx / d) * moveSpeed;
+          const desVy = (dy / d) * moveSpeed;
+          const accel = Math.min(1, dt * 8.2);
+          s.moveVelX = (s.moveVelX ?? 0) + (desVx - (s.moveVelX ?? 0)) * accel;
+          s.moveVelY = (s.moveVelY ?? 0) + (desVy - (s.moveVelY ?? 0)) * accel;
+          const curMag = Math.hypot(s.moveVelX, s.moveVelY);
+          const cap = curMag > moveSpeed ? moveSpeed / curMag : 1;
+          const mx = s.moveVelX * cap;
+          const my = s.moveVelY * cap;
+          this.nav.moveWithCollision(s, mx * dt, my * dt, this.rooms, false);
+          if (Math.abs(mx) > 8) s.facing = mx > 0 ? 1 : -1;
+          const desiredAng =
+            (s.glanceT ?? 0) > 0 && s.glanceAngle !== undefined
+              ? s.glanceAngle
+              : Math.atan2(my, mx);
+          let diff = desiredAng - s.aimAngle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          s.aimAngle += diff * Math.min(1, dt * ((s.glanceT ?? 0) > 0 ? 13 : 8.5));
         }
       } else {
         const mag = Math.hypot(s.vx, s.vy);
@@ -4103,9 +5060,41 @@ export class GameEngine implements WorldView {
           wantsMove = true;
           const nx = s.vx / Math.max(1, mag);
           const ny = s.vy / Math.max(1, mag);
-          this.nav.moveWithCollision(s, nx * moveSpeed * dt, ny * moveSpeed * dt, this.rooms, false);
-          if (Math.abs(nx) > 0.1) s.facing = nx > 0 ? 1 : -1;
-          s.aimAngle = Math.atan2(ny, nx);
+          if (s.isPlayer) {
+            this.nav.moveWithCollision(s, nx * moveSpeed * dt, ny * moveSpeed * dt, this.rooms, false);
+            if (Math.abs(nx) > 0.1) s.facing = nx > 0 ? 1 : -1;
+            s.aimAngle = Math.atan2(ny, nx);
+          } else {
+            const desVx = nx * moveSpeed;
+            const desVy = ny * moveSpeed;
+            const accel = Math.min(1, dt * 8.5);
+            s.moveVelX = (s.moveVelX ?? 0) + (desVx - (s.moveVelX ?? 0)) * accel;
+            s.moveVelY = (s.moveVelY ?? 0) + (desVy - (s.moveVelY ?? 0)) * accel;
+            const curMag = Math.hypot(s.moveVelX, s.moveVelY);
+            const cap = curMag > moveSpeed ? moveSpeed / curMag : 1;
+            const mx = s.moveVelX * cap;
+            const my = s.moveVelY * cap;
+            this.nav.moveWithCollision(s, mx * dt, my * dt, this.rooms, false);
+            if (Math.abs(mx) > 8) s.facing = mx > 0 ? 1 : -1;
+            const desiredAng =
+              (s.glanceT ?? 0) > 0 && s.glanceAngle !== undefined
+                ? s.glanceAngle
+                : Math.atan2(my, mx);
+            let diff = desiredAng - s.aimAngle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            s.aimAngle += diff * Math.min(1, dt * ((s.glanceT ?? 0) > 0 ? 13 : 8.5));
+          }
+        } else if (!s.isPlayer) {
+          const decel = Math.exp(-11 * dt);
+          s.moveVelX = (s.moveVelX ?? 0) * decel;
+          s.moveVelY = (s.moveVelY ?? 0) * decel;
+          if ((s.glanceT ?? 0) > 0 && s.glanceAngle !== undefined) {
+            let diff = s.glanceAngle - s.aimAngle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            s.aimAngle += diff * Math.min(1, dt * 12);
+          }
         }
       }
 
@@ -4253,10 +5242,10 @@ export class GameEngine implements WorldView {
         }
       }
 
-      // Shotgun / Standard Forest Crate Auto-Fire:
+      // Shotgun / Standard Forest Crate Auto-Fire (human player only; bots fire via BotController reaction delays):
       // 1) During NIGHT inside own room: blast through the door grate when Monster approaches door
       // 2) Outside room: auto-fire at nearby Woodland Zombies, Forest Crates, or Monster
-      if (s.shootCd <= 0) {
+      if (s.isPlayer && s.shootCd <= 0) {
         if (s.gunLv > 0) {
           if (
             this.inOwnRoom(s) &&
@@ -4455,12 +5444,14 @@ export class GameEngine implements WorldView {
       }
     }
 
-    // 2. Woodland Zombies (ambient Crawlers + Day 3+ Forest Raid Zombies)
+    // 2. Woodland Zombies (ambient weaponized Crawlers + Day 3+ Forest Raid Zombies)
     for (let i = 0; i < this.zombies.length; i++) {
       const z = this.zombies[i];
       if (!z.alive) continue;
       if (z.hitT > 0) z.hitT = Math.max(0, z.hitT - dt);
       if (z.atkCd > 0) z.atkCd = Math.max(0, z.atkCd - dt);
+      z.lungeX = (z.lungeX ?? 0) * Math.exp(-12 * dt);
+      z.lungeY = (z.lungeY ?? 0) * Math.exp(-12 * dt);
 
       const raid = this.raidZombies.get(z.id);
       if (raid) {
@@ -4468,9 +5459,28 @@ export class GameEngine implements WorldView {
         continue;
       }
 
-      // Ambient Woodland Crawler — lightweight direct steering inside Cursed Woods
+      // Step 3-phase weaponized club-swing FSM for ambient Woodland Zombies
+      if (z.atkPhase && z.atkPhase !== 'idle') {
+        z.atkPhaseT = Math.max(0, (z.atkPhaseT ?? 0) - dt);
+        if (z.atkPhaseT <= 0) {
+          if (z.atkPhase === 'windup') {
+            z.atkPhase = 'strike';
+            z.atkPhaseT = ZOMBIE_STRIKE_DUR;
+            this.resolveZombieClubStrike(z, null);
+          } else if (z.atkPhase === 'strike') {
+            z.atkPhase = 'recover';
+            z.atkPhaseT = ZOMBIE_RECOVER_DUR;
+          } else {
+            z.atkPhase = 'idle';
+            z.atkPhaseT = 0;
+          }
+        }
+        continue;
+      }
+
+      // Ambient Woodland Brawler — chases survivor and swings heavy club/bat with ground telegraph
       let target: Survivor | null = null;
-      let bestDist = 240;
+      let bestDist = 245;
       for (let si = 0; si < this.survivors.length; si++) {
         const s = this.survivors[si];
         if (!s.alive || s.y > 55) continue;
@@ -4485,28 +5495,22 @@ export class GameEngine implements WorldView {
         const dx = target.x - z.x;
         const dy = target.y - z.y;
         const d = Math.max(0.001, Math.hypot(dx, dy));
-        if (d > 24) {
+        z.aimAngle = Math.atan2(dy, dx);
+        if (Math.abs(dx) > 1) z.facing = dx > 0 ? 1 : -1;
+
+        if (d <= 38 && z.atkCd <= 0) {
+          z.atkPhase = 'windup';
+          z.atkWindupDur = ZOMBIE_WINDUP_DUR;
+          z.atkPhaseT = ZOMBIE_WINDUP_DUR;
+          z.atkHeading = z.aimAngle;
+          if (target.isPlayer) {
+            this.audio.play('clubWindup', 0.78);
+          }
+        } else if (d > 26) {
           const step = z.speed * dt;
           this.nav.moveWithCollision(z, (dx / d) * step, (dy / d) * step, this.rooms, false);
           if (z.y > -14) z.y = -14;
-          if (Math.abs(dx) > 1) z.facing = dx > 0 ? 1 : -1;
           z.walkPhase += dt * 7.2;
-        }
-        if (d <= 30 && z.atkCd <= 0) {
-          z.atkCd = Config.WOODS_ZOMBIE_ATK_CD;
-          target.hp -= z.dmg;
-          target.hitT = 0.25;
-          if (target.isPlayer) {
-            this.audio.play('bang', 0.55);
-            this.shake = Math.max(this.shake, 4.5);
-          }
-          this.spawnParticles(target.x, target.y - 6, '#ef4444', 6, 85);
-          this.spawnFloat(target.x, target.y - 24, `-${z.dmg}`, '#fb7185');
-          if (target.hp <= 0) {
-            this.spawnFloat(target.x, target.y - 32, `${target.name} FALLEN!`, '#f43f5e');
-            this.onEventFeed?.(`${target.name} fell in the Cursed Woods!`, 'danger');
-            this.eliminateSurvivor(target, 'You were dragged down in the Cursed Woods.');
-          }
         }
       } else {
         // Gentle idle tether back toward home crate clearing
@@ -4518,6 +5522,7 @@ export class GameEngine implements WorldView {
           this.nav.moveWithCollision(z, (hdx / hd) * step, (hdy / hd) * step, this.rooms, false);
           if (z.y > -14) z.y = -14;
           if (Math.abs(hdx) > 1) z.facing = hdx > 0 ? 1 : -1;
+          z.aimAngle = Math.atan2(hdy, hdx);
           z.walkPhase += dt * 4.0;
         }
       }
@@ -4525,9 +5530,126 @@ export class GameEngine implements WorldView {
   }
 
   /**
+   * Resolves a weaponized Zombie's committed club / spiked-plank swing against exposed survivors
+   * or a targeted room door, respecting Survivor dodge i-frames (triggering Perfect Dodge!).
+   */
+  private resolveZombieClubStrike(z: WoodlandZombie, doorRm: Room | null): void {
+    const heading = z.atkHeading ?? z.aimAngle ?? (z.facing >= 0 ? 0 : Math.PI);
+    const dirX = Math.cos(heading);
+    const dirY = Math.sin(heading);
+    const isRaid = this.raidZombies.has(z.id);
+    z.atkCd = isRaid ? ZOMBIE_RAID_ATK_CD : Config.WOODS_ZOMBIE_ATK_CD;
+    z.lungeX = dirX * 14;
+    z.lungeY = dirY * 14;
+
+    this.slashArcs.push({
+      x: z.x + dirX * 18,
+      y: z.y + dirY * 18 - 6,
+      ang: heading,
+      life: 0.22,
+      maxLife: 0.22,
+      col: '#d97706',
+      radius: 28,
+      spread: 1.15,
+      kind: 'club',
+    });
+
+    // 1. Check exposed survivors inside the heavy club smash cone
+    let hitAnySurvivor = false;
+    for (let si = 0; si < this.survivors.length; si++) {
+      const s = this.survivors[si];
+      if (!s.alive) continue;
+      if (this.isSurvivorProtectedFromPoint(s, z.x, z.y)) continue;
+      const sdx = s.x - z.x;
+      const sdy = s.y - z.y;
+      const dist = Math.hypot(sdx, sdy);
+      if (dist > ZOMBIE_SMASH_RANGE + s.radius * 0.5) continue;
+      let diff = Math.atan2(sdy, sdx) - heading;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (dist > 22 && Math.abs(diff) > 0.96) continue;
+
+      if ((s.dodgeIframeT ?? 0) > 0) {
+        if (s.isPlayer) {
+          this.triggerPerfectDodge('survivor', z.x, z.y);
+        } else {
+          this.spawnFloat(s.x, s.y - 24, 'EVADED!', '#38bdf8');
+        }
+        hitAnySurvivor = true;
+        continue;
+      }
+
+      hitAnySurvivor = true;
+      s.hp -= z.dmg;
+      s.hitT = 0.26;
+      const kDist = Math.max(1, dist);
+      this.nav.moveWithCollision(s, (sdx / kDist) * 18, (sdy / kDist) * 18, this.rooms, false);
+      if (s.isPlayer) {
+        this.audio.play('clubBonk', 0.9);
+        this.shake = Math.max(this.shake, 5.2);
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.04);
+      }
+      this.spawnParticles(s.x, s.y - 6, '#d97706', 6, 95);
+      this.spawnParticles(s.x, s.y - 6, '#ef4444', 5, 85);
+      this.spawnFloat(s.x, s.y - 24, `-${z.dmg}`, '#fb7185');
+      if (s.hp <= 0) {
+        this.spawnFloat(s.x, s.y - 32, `${s.name} FALLEN!`, '#f43f5e');
+        this.onEventFeed?.(
+          isRaid
+            ? `${s.name} was overrun by the Forest Zombie Raid!`
+            : `${s.name} fell in the Cursed Woods!`,
+          'danger',
+        );
+        this.eliminateSurvivor(
+          s,
+          isRaid
+            ? 'You were overrun by the Forest Zombie Raid.'
+            : 'You were dragged down in the Cursed Woods.',
+        );
+      }
+    }
+    if (hitAnySurvivor) return;
+
+    // 2. Otherwise resolve heavy spiked-plank slam on target door
+    if (doorRm && !doorRm.doorBroken && this.distanceToDoorBox(doorRm, z.x, z.y) <= z.radius + 36) {
+      const doorDmg = z.dmg;
+      doorRm.doorHp = Math.max(0, doorRm.doorHp - doorDmg);
+      doorRm.doorFlash = 0.22;
+      doorRm.doorRecoil = 0.72;
+      doorRm.doorSuppressedT = Math.max(doorRm.doorSuppressedT ?? 0, 1.5);
+      this.spawnParticles(doorRm.door.x, doorRm.door.y, '#d97706', 6, 88);
+      this.spawnFloat(doorRm.door.x, doorRm.door.y - 28, `-${doorDmg}`, '#fb923c');
+      const pSurv = this.getPlayerSurvivor();
+      const isPlayerRoom = Boolean(pSurv && pSurv.roomId === doorRm.id);
+      if (isPlayerRoom) {
+        this.doorThreatFlash = Math.max(this.doorThreatFlash, 0.55);
+        this.audio.play('clubBonk', 0.75);
+        this.shake = Math.max(this.shake, 3.2);
+      }
+      if (doorRm.doorHp <= 0) {
+        doorRm.doorBroken = true;
+        this.spawnParticles(doorRm.door.x, doorRm.door.y, '#ef4444', 14, 120);
+        this.spawnFloat(doorRm.door.x, doorRm.door.y - 36, 'DOOR BREACHED!', '#f43f5e');
+        this.onEventFeed?.(`Raid Zombies breached Room #${doorRm.id + 1}!`, 'danger');
+        if (isPlayerRoom) {
+          this.audio.play('breach', 1.0);
+          this.shake = Math.max(this.shake, 8.0);
+        }
+      }
+      return;
+    }
+
+    // Whiffed swing -> subtle wooden swish/bonk near player
+    const pSurv = this.getPlayerSurvivor();
+    if (pSurv && Math.hypot(pSurv.x - z.x, pSurv.y - z.y) < 160) {
+      this.audio.play('clubBonk', 0.35);
+    }
+  }
+
+  /**
    * Zero-allocation per-frame update for Day 3+ Forest Raid Zombies.
    * Marches from the Cursed Woods through the Woods Gate to the assigned target room door,
-   * deals steady door damage, breaches broken doors, and attacks exposed survivors.
+   * deals telegraphed spiked-plank door slams, breaches broken doors, and attacks exposed survivors.
    */
   private updateRaidZombie(z: WoodlandZombie, raid: RaidZombieMeta, dt: number): void {
     raid.attackingDoor = false;
@@ -4586,28 +5708,43 @@ export class GameEngine implements WorldView {
       }
     }
 
-    // 2. Opportunistic swipe at any exposed survivor right next to the zombie (respects closed doors)
+    // Step active club-swing FSM before moving
+    if (z.atkPhase && z.atkPhase !== 'idle') {
+      z.atkPhaseT = Math.max(0, (z.atkPhaseT ?? 0) - dt);
+      if (rm && !rm.doorBroken && this.distanceToDoorBox(rm, z.x, z.y) <= z.radius + 36) {
+        raid.attackingDoor = true;
+      }
+      if (z.atkPhaseT <= 0) {
+        if (z.atkPhase === 'windup') {
+          z.atkPhase = 'strike';
+          z.atkPhaseT = ZOMBIE_STRIKE_DUR;
+          this.resolveZombieClubStrike(z, rm);
+        } else if (z.atkPhase === 'strike') {
+          z.atkPhase = 'recover';
+          z.atkPhaseT = ZOMBIE_RECOVER_DUR;
+        } else {
+          z.atkPhase = 'idle';
+          z.atkPhaseT = 0;
+        }
+      }
+      return;
+    }
+
+    // 2. Opportunistic telegraphed club swing at any exposed survivor right next to the zombie
     for (let si = 0; si < this.survivors.length; si++) {
       const s = this.survivors[si];
       if (!s.alive) continue;
       const sdx = s.x - z.x;
       const sdy = s.y - z.y;
-      if (sdx * sdx + sdy * sdy <= 30 * 30 && !this.isSurvivorProtectedFromPoint(s, z.x, z.y)) {
+      if (sdx * sdx + sdy * sdy <= 38 * 38 && !this.isSurvivorProtectedFromPoint(s, z.x, z.y)) {
+        z.aimAngle = Math.atan2(sdy, sdx);
+        z.facing = sdx >= 0 ? 1 : -1;
         if (z.atkCd <= 0) {
-          z.atkCd = ZOMBIE_RAID_ATK_CD;
-          s.hp -= z.dmg;
-          s.hitT = 0.24;
-          if (s.isPlayer) {
-            this.audio.play('bang', 0.6);
-            this.shake = Math.max(this.shake, 4.2);
-          }
-          this.spawnParticles(s.x, s.y - 6, '#ef4444', 6, 84);
-          this.spawnFloat(s.x, s.y - 24, `-${z.dmg}`, '#fb7185');
-          if (s.hp <= 0) {
-            this.spawnFloat(s.x, s.y - 32, `${s.name} FALLEN!`, '#f43f5e');
-            this.onEventFeed?.(`${s.name} was overrun by the Forest Zombie Raid!`, 'danger');
-            this.eliminateSurvivor(s, 'You were overrun by the Forest Zombie Raid.');
-          }
+          z.atkPhase = 'windup';
+          z.atkWindupDur = ZOMBIE_WINDUP_DUR;
+          z.atkPhaseT = ZOMBIE_WINDUP_DUR;
+          z.atkHeading = z.aimAngle;
+          if (s.isPlayer) this.audio.play('clubWindup', 0.78);
         }
         return;
       }
@@ -4615,41 +5752,19 @@ export class GameEngine implements WorldView {
 
     if (!rm || !owner) return;
 
-    // 3. If target door is intact, march to door exterior and deal steady door damage
+    // 3. If target door is intact, march to door exterior and deal telegraphed spiked-plank slams
     if (!rm.doorBroken) {
-      const ddx = rm.door.outX - z.x;
-      const ddy = rm.door.outY - z.y;
-      const doorDistSq = ddx * ddx + ddy * ddy;
-      if (doorDistSq <= 42 * 42) {
+      const doorBoxDist = this.distanceToDoorBox(rm, z.x, z.y);
+      if (doorBoxDist <= z.radius + 26) {
         raid.attackingDoor = true;
+        z.aimAngle = Math.atan2(rm.door.y - z.y, rm.door.x - z.x);
         z.facing = rm.door.x >= z.x ? 1 : -1;
         z.walkPhase += dt * 5.0;
         if (z.atkCd <= 0) {
-          z.atkCd = ZOMBIE_RAID_ATK_CD;
-          const doorDmg = z.dmg;
-          rm.doorHp = Math.max(0, rm.doorHp - doorDmg);
-          rm.doorFlash = 0.14;
-          rm.doorRecoil = 0.6;
-          this.spawnParticles(rm.door.x, rm.door.y, '#f97316', 5, 76);
-          this.spawnFloat(rm.door.x, rm.door.y - 28, `-${doorDmg}`, '#fb923c');
-          if (owner.isPlayer) {
-            this.doorThreatFlash = Math.max(this.doorThreatFlash, 0.55);
-            this.audio.play('bang', 0.5);
-            this.shake = Math.max(this.shake, 3.0);
-          }
-          if (rm.doorHp <= 0) {
-            rm.doorBroken = true;
-            this.spawnParticles(rm.door.x, rm.door.y, '#ef4444', 14, 120);
-            this.spawnFloat(rm.door.x, rm.door.y - 36, 'DOOR BREACHED!', '#f43f5e');
-            this.onEventFeed?.(
-              `Raid Zombies breached ${owner.name}'s Room #${rm.id + 1}!`,
-              'danger',
-            );
-            if (owner.isPlayer) {
-              this.audio.play('bang', 1.0);
-              this.shake = Math.max(this.shake, 8.0);
-            }
-          }
+          z.atkPhase = 'windup';
+          z.atkWindupDur = ZOMBIE_WINDUP_DUR;
+          z.atkPhaseT = ZOMBIE_WINDUP_DUR;
+          z.atkHeading = z.aimAngle;
         }
         return;
       }
@@ -4682,6 +5797,7 @@ export class GameEngine implements WorldView {
         const prevY = z.y;
         this.nav.moveWithCollision(z, (wdx / wd) * step, (wdy / wd) * step, this.rooms, true);
         if (Math.abs(wdx) > 1) z.facing = wdx > 0 ? 1 : -1;
+        z.aimAngle = Math.atan2(wdy, wdx);
         z.walkPhase += dt * 7.6;
         // If wedged on a corner, trigger clean repath on cooldown
         const movedSq = (z.x - prevX) * (z.x - prevX) + (z.y - prevY) * (z.y - prevY);
@@ -4706,7 +5822,8 @@ export class GameEngine implements WorldView {
     const odx = owner.x - z.x;
     const ody = owner.y - z.y;
     const od = Math.max(0.001, Math.hypot(odx, ody));
-    if (od > 22) {
+    z.aimAngle = Math.atan2(ody, odx);
+    if (od > 24) {
       const step = z.speed * dt;
       this.nav.moveWithCollision(z, (odx / od) * step, (ody / od) * step, this.rooms, true);
       if (Math.abs(odx) > 1) z.facing = odx > 0 ? 1 : -1;
@@ -5037,7 +6154,13 @@ export class GameEngine implements WorldView {
     for (let ri = 0; ri < this.rooms.length; ri++) {
       const rm = this.rooms[ri];
       if (rm.doorFlash > 0) rm.doorFlash = Math.max(0, rm.doorFlash - dt * 5);
-      if (rm.doorRecoil > 0) rm.doorRecoil = Math.max(0, rm.doorRecoil - dt * 6.5);
+      if (rm.doorRecoil > 0) rm.doorRecoil = Math.max(0, rm.doorRecoil - dt * 5.2);
+      if ((rm.doorStressPulse ?? 0) > 0) {
+        rm.doorStressPulse = Math.max(0, (rm.doorStressPulse ?? 0) - dt * 2.2);
+      }
+      if ((rm.doorSuppressedT ?? 0) > 0) {
+        rm.doorSuppressedT = Math.max(0, (rm.doorSuppressedT ?? 0) - dt);
+      }
       if (rm.repairCd > 0) rm.repairCd = Math.max(0, rm.repairCd - dt);
       if (rm.powerCutT > 0) rm.powerCutT = Math.max(0, rm.powerCutT - dt);
 
@@ -5094,9 +6217,34 @@ export class GameEngine implements WorldView {
           }
         }
       }
-      if (!owner) continue;
+      if (!owner) {
+        rm.doorZoneAlert = Math.max(0, (rm.doorZoneAlert ?? 0) - dt * 4);
+        continue;
+      }
 
       const powerCutActive = rm.powerCutT > 0;
+
+      // Smooth doorway danger-zone floor telegraph intensity (only when room has armed defenses)
+      let hasArmedDefense = false;
+      if (!powerCutActive && this.phase !== 'PREP') {
+        for (let si = 0; si < rm.slots.length; si++) {
+          const sb = rm.slots[si].building;
+          if (sb && (sb.kind === 'turret' || sb.kind === 'frost') && sb.stun <= 0) {
+            hasArmedDefense = true;
+            break;
+          }
+        }
+      }
+      let targetZoneAlert = 0;
+      if (hasArmedDefense && m && m.hp > 0 && this.phase === 'NIGHT') {
+        if (this.isPointInRoomKillZone(rm, m.x, m.y)) {
+          targetZoneAlert = 1.0;
+        } else if (Math.hypot(m.x - rm.door.outX, m.y - rm.door.outY) <= 165) {
+          targetZoneAlert = 0.42;
+        }
+      }
+      const curAlert = rm.doorZoneAlert ?? 0;
+      rm.doorZoneAlert = curAlert + (targetZoneAlert - curAlert) * Math.min(1, dt * (targetZoneAlert > curAlert ? 7.5 : 4.2));
 
       for (let slotIdx = 0; slotIdx < rm.slots.length; slotIdx++) {
         const sl = rm.slots[slotIdx];
@@ -5164,7 +6312,8 @@ export class GameEngine implements WorldView {
               rm.door.x,
               rm.door.y,
             );
-            const hps = cfg.hps * boostMult * rustMult * cursedAuraMult;
+            const siegeSuppressedMult = (rm.doorSuppressedT ?? 0) > 0 ? 0.45 : 1;
+            const hps = cfg.hps * boostMult * rustMult * cursedAuraMult * siegeSuppressedMult;
             rm.doorHp = Math.min(rm.doorMaxHp, rm.doorHp + hps * dt);
             b.beamT = 0.22;
             b.beamTx = rm.door.x;
@@ -5185,7 +6334,7 @@ export class GameEngine implements WorldView {
           if (this.phase !== 'PREP' && b.cd <= 0) {
             const cfg = Config.FROST_COILS[b.lv];
             const monsterInRange =
-              m && m.hp > 0 && Math.hypot(m.x - sl.x, m.y - sl.y) <= cfg.rng;
+              m && m.hp > 0 && this.canRoomDefenseTarget(rm, m.x, m.y, cfg.rng);
             if (monsterInRange && m) {
               b.cd = cfg.cd / boostMult;
               b.pulseAnim = 1.0;
@@ -5201,11 +6350,14 @@ export class GameEngine implements WorldView {
               m.slowT = Math.max(m.slowT, cfg.dur);
 
               const pulseDmg = cfg.dps * cfg.cd * boostMult;
-              this.applyDamageToMonster(pulseDmg, owner.isPlayer, { particleCol: '#7dd3fc' });
+              this.applyDamageToMonster(pulseDmg, owner.isPlayer, {
+                particleCol: '#7dd3fc',
+                fromTurretOrGun: true,
+              });
               this.spawnParticles(m.x, m.y - 14, '#bae6fd', 4, 65);
               if (owner.isPlayer) this.audio.play('laser', 0.65);
             } else {
-              const nearZ = this.findNearestZombie(sl.x, sl.y, cfg.rng);
+              const nearZ = this.findNearestRoomDefenseZombie(rm, sl.x, sl.y, cfg.rng);
               if (nearZ) {
                 b.cd = cfg.cd / boostMult;
                 b.pulseAnim = 1.0;
@@ -5220,97 +6372,136 @@ export class GameEngine implements WorldView {
             }
           }
         } else {
-          // Auto Turret (targets Monster or besieging Raid Zombies during DAY & NIGHT)
+          // Auto Turret (strict own-room & doorway porch kill-zone + 0.32s lock-on telegraph)
           if (b.stun > 0) {
             b.stun = Math.max(0, b.stun - dt);
+            b.lockActive = false;
+            b.lockT = Math.max(0, (b.lockT ?? 0) - dt * 2.5);
+            b.lockChirpDone = false;
             continue;
           }
           if (b.cd > 0) b.cd -= dt;
-          if (powerCutActive) continue;
-          if (this.phase !== 'PREP') {
-            const cfg = Config.TURRETS[b.lv];
-            const nearDecoy = this.monsterRaceEngine.findDecoyShadowInRange(sl.x, sl.y, cfg.rng);
-            const nearAlliedDemon = nearDecoy
-              ? null
-              : this.monsterSkillEngine.findNearestAlliedDemon(sl.x, sl.y, cfg.rng);
-            const monsterDist =
-              this.phase === 'NIGHT' && m && m.hp > 0 && !this.monsterRaceEngine.isMonsterInvisible()
-                ? Math.hypot(m.x - sl.x, m.y - sl.y)
-                : Infinity;
-            const monsterInRange = monsterDist <= cfg.rng;
-            const nearZombie = this.findNearestZombie(sl.x, sl.y, cfg.rng);
-            const targetIsDecoy = nearDecoy !== null;
-            const targetIsAlliedDemon = !targetIsDecoy && nearAlliedDemon !== null;
-            const targetIsZombie =
-              !targetIsDecoy &&
-              !targetIsAlliedDemon &&
-              nearZombie !== null &&
-              (!monsterInRange ||
-                Math.hypot(nearZombie.x - sl.x, nearZombie.y - sl.y) < monsterDist);
+          if (powerCutActive || this.phase === 'PREP') {
+            b.lockActive = false;
+            b.lockT = Math.max(0, (b.lockT ?? 0) - dt * 2.5);
+            b.lockChirpDone = false;
+            continue;
+          }
+          const cfg = Config.TURRETS[b.lv];
+          const rawDecoy = this.monsterRaceEngine.findDecoyShadowInRange(sl.x, sl.y, cfg.rng);
+          const nearDecoy =
+            rawDecoy && this.canRoomDefenseTarget(rm, rawDecoy.x, rawDecoy.y, cfg.rng)
+              ? rawDecoy
+              : null;
+          const rawDemon = nearDecoy
+            ? null
+            : this.monsterSkillEngine.findNearestAlliedDemon(sl.x, sl.y, cfg.rng);
+          const nearAlliedDemon =
+            rawDemon && this.canRoomDefenseTarget(rm, rawDemon.x, rawDemon.y, cfg.rng)
+              ? rawDemon
+              : null;
+          const monsterCanBeTargeted =
+            this.phase === 'NIGHT' &&
+            m &&
+            m.hp > 0 &&
+            !this.monsterRaceEngine.isMonsterInvisible() &&
+            this.canRoomDefenseTarget(rm, m.x, m.y, cfg.rng);
+          const monsterDist =
+            monsterCanBeTargeted && m ? Math.hypot(m.x - sl.x, m.y - sl.y) : Infinity;
+          const monsterInRange = Boolean(monsterCanBeTargeted);
+          const nearZombie = this.findNearestRoomDefenseZombie(rm, sl.x, sl.y, cfg.rng);
+          const targetIsDecoy = nearDecoy !== null;
+          const targetIsAlliedDemon = !targetIsDecoy && nearAlliedDemon !== null;
+          const targetIsZombie =
+            !targetIsDecoy &&
+            !targetIsAlliedDemon &&
+            nearZombie !== null &&
+            (!monsterInRange ||
+              Math.hypot(nearZombie.x - sl.x, nearZombie.y - sl.y) < monsterDist);
 
-            if (targetIsDecoy || targetIsAlliedDemon || monsterInRange || targetIsZombie) {
-              const tx =
-                targetIsDecoy && nearDecoy
-                  ? nearDecoy.x
-                  : targetIsAlliedDemon && nearAlliedDemon
-                    ? nearAlliedDemon.x
-                    : targetIsZombie && nearZombie
-                      ? nearZombie.x
-                      : m!.x;
-              const ty =
-                targetIsDecoy && nearDecoy
-                  ? nearDecoy.y - 6
-                  : targetIsAlliedDemon && nearAlliedDemon
-                    ? nearAlliedDemon.y - 6
-                    : targetIsZombie && nearZombie
-                      ? nearZombie.y - 8
-                      : m!.y - 14;
-              const targetAng = Math.atan2(ty - sl.y, tx - sl.x);
-              let diff = targetAng - b.angle;
-              while (diff > Math.PI) diff -= Math.PI * 2;
-              while (diff < -Math.PI) diff += Math.PI * 2;
-              b.angle += diff * Math.min(1, dt * 16);
+          if (targetIsDecoy || targetIsAlliedDemon || monsterInRange || targetIsZombie) {
+            const tx =
+              targetIsDecoy && nearDecoy
+                ? nearDecoy.x
+                : targetIsAlliedDemon && nearAlliedDemon
+                  ? nearAlliedDemon.x
+                  : targetIsZombie && nearZombie
+                    ? nearZombie.x
+                    : m!.x;
+            const ty =
+              targetIsDecoy && nearDecoy
+                ? nearDecoy.y - 6
+                : targetIsAlliedDemon && nearAlliedDemon
+                  ? nearAlliedDemon.y - 6
+                  : targetIsZombie && nearZombie
+                    ? nearZombie.y - 8
+                    : m!.y - 14;
+            const targetAng = Math.atan2(ty - sl.y, tx - sl.x);
+            let diff = targetAng - b.angle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            b.angle += diff * Math.min(1, dt * 11.5);
 
-              if (b.cd <= 0) {
-                const bloodMoonFireMult = bloodMoonActive ? 1.2 : 1;
-                const shotCd = cfg.cd / (boostMult * bloodMoonFireMult);
-                b.cd = shotCd;
-                b.recoil = 1;
-                b.muzzleT = 0.11;
-                const mx = sl.x + Math.cos(b.angle) * 16;
-                const my = sl.y - 10 + Math.sin(b.angle) * 16;
-                const turretDmgMult = owner.isPlayer
-                  ? this.getPlayerContractModifiers().damageMult
-                  : 1;
-                const proj: Projectile = {
-                  x: mx,
-                  y: my,
-                  px: mx,
-                  py: my,
-                  tx,
-                  ty,
-                  speed: cfg.laser ? 780 : 560,
-                  dmg: cfg.dps * cfg.cd * turretDmgMult,
-                  col: cfg.laser ? '#38bdf8' : '#facc15',
-                  isPlayer: owner.isPlayer,
-                  laser: cfg.laser,
-                  knockback: 0,
-                  source: 'turret',
-                  targetZombieId: targetIsZombie && nearZombie ? nearZombie.id : undefined,
-                  shooterId: targetIsZombie ? owner.id : undefined,
-                };
-                if (targetIsZombie) {
-                  this.doorGrateProjectiles.add(proj);
-                } else if (targetIsDecoy) {
-                  this.decoyShadowProjectiles.add(proj);
-                } else if (targetIsAlliedDemon && nearAlliedDemon) {
-                  this.alliedDemonProjectiles.set(proj, nearAlliedDemon.id);
-                }
-                this.projectiles.push(proj);
-                this.spawnParticles(mx, my, cfg.laser ? '#7dd3fc' : '#fde047', 3, 70);
-                if (owner.isPlayer) this.audio.play(cfg.laser ? 'laser' : 'turret');
+            b.lockActive = true;
+            b.lockMaxT = TURRET_LOCK_DURATION;
+            b.lockTx = tx;
+            b.lockTy = ty;
+            b.lockT = Math.min(TURRET_LOCK_DURATION, (b.lockT ?? 0) + dt);
+
+            if (!b.lockChirpDone && b.lockT >= 0.04) {
+              b.lockChirpDone = true;
+              if (monsterInRange && (m?.isPlayer || owner.isPlayer)) {
+                this.audio.play('turretLock', 0.45);
               }
             }
+
+            if (b.lockT >= TURRET_LOCK_DURATION && b.cd <= 0) {
+              const bloodMoonFireMult = bloodMoonActive ? 1.2 : 1;
+              const shotCd = cfg.cd / (boostMult * bloodMoonFireMult);
+              b.cd = shotCd;
+              b.recoil = 1;
+              b.muzzleT = 0.11;
+              const mx = sl.x + Math.cos(b.angle) * 16;
+              const my = sl.y - 10 + Math.sin(b.angle) * 16;
+              const turretDmgMult = owner.isPlayer
+                ? this.getPlayerContractModifiers().damageMult
+                : 1;
+              const proj: Projectile = {
+                x: mx,
+                y: my,
+                px: mx,
+                py: my,
+                tx,
+                ty,
+                speed: cfg.laser ? 780 : 560,
+                dmg: cfg.dps * cfg.cd * turretDmgMult,
+                col: cfg.laser ? '#38bdf8' : '#facc15',
+                isPlayer: owner.isPlayer,
+                laser: cfg.laser,
+                knockback: 0,
+                source: 'turret',
+                targetZombieId: targetIsZombie && nearZombie ? nearZombie.id : undefined,
+                shooterId: targetIsZombie ? owner.id : undefined,
+                sourceRoomId: rm.id,
+                sourceSlotIdx: slotIdx,
+              };
+              if (targetIsZombie) {
+                this.doorGrateProjectiles.add(proj);
+              } else if (targetIsDecoy) {
+                this.decoyShadowProjectiles.add(proj);
+              } else if (targetIsAlliedDemon && nearAlliedDemon) {
+                this.alliedDemonProjectiles.set(proj, nearAlliedDemon.id);
+              }
+              this.projectiles.push(proj);
+              this.spawnParticles(mx, my, cfg.laser ? '#7dd3fc' : '#fde047', 3, 70);
+              if (owner.isPlayer || (monsterInRange && m?.isPlayer)) {
+                this.audio.play(cfg.laser ? 'laser' : 'turret', owner.isPlayer ? 0.9 : 0.55);
+              }
+            }
+          } else {
+            b.lockActive = false;
+            b.lockT = Math.max(0, (b.lockT ?? 0) - dt * 1.9);
+            if (b.lockT <= 0.02) b.lockChirpDone = false;
           }
         }
       }
@@ -5325,6 +6516,12 @@ export class GameEngine implements WorldView {
     if (m.atkAnimT > 0) m.atkAnimT = Math.max(0, m.atkAnimT - dt);
     if (m.roarT > 0) m.roarT = Math.max(0, m.roarT - dt);
     if (m.atkCd > 0) m.atkCd -= dt;
+    if ((m.siegeArmorT ?? 0) > 0) m.siegeArmorT = Math.max(0, (m.siegeArmorT ?? 0) - dt);
+    if ((m.dodgeCd ?? 0) > 0) m.dodgeCd = Math.max(0, (m.dodgeCd ?? 0) - dt);
+    if ((m.dodgeIframeT ?? 0) > 0) m.dodgeIframeT = Math.max(0, (m.dodgeIframeT ?? 0) - dt);
+    if ((m.perfectBuffT ?? 0) > 0) m.perfectBuffT = Math.max(0, (m.perfectBuffT ?? 0) - dt);
+    if ((m.perfectFlashT ?? 0) > 0) m.perfectFlashT = Math.max(0, (m.perfectFlashT ?? 0) - dt);
+    m.outOfCombatT = (m.outOfCombatT ?? 0) + dt;
     if (m.stepAudioT > 0) m.stepAudioT -= dt;
     if (m.trailT > 0) m.trailT -= dt;
     if (m.slowT > 0) {
@@ -5332,8 +6529,28 @@ export class GameEngine implements WorldView {
       if (m.slowT <= 0) m.slowPct = 0;
     }
     m.facingSmooth += (m.facing - m.facingSmooth) * Math.min(1, dt * 14);
-    m.lungeX *= Math.exp(-15 * dt);
-    m.lungeY *= Math.exp(-15 * dt);
+    m.lungeX *= Math.exp(-13 * dt);
+    m.lungeY *= Math.exp(-13 * dt);
+
+    // Step 3-phase Heavy Juggernaut melee state machine (windup -> cleave -> recover -> idle)
+    if (m.atkPhase && m.atkPhase !== 'idle') {
+      m.atkPhaseT = Math.max(0, (m.atkPhaseT ?? 0) - dt);
+      if (m.atkPhaseT <= 0) {
+        if (m.atkPhase === 'windup') {
+          m.atkPhase = 'cleave';
+          m.atkPhaseT = MONSTER_CLEAVE_DUR;
+          this.resolveMonsterCleave();
+        } else if (m.atkPhase === 'cleave') {
+          m.atkPhase = 'recover';
+          m.atkPhaseT = MONSTER_RECOVER_DUR;
+        } else {
+          m.atkPhase = 'idle';
+          m.atkPhaseT = 0;
+          m.atkTargetType = null;
+          m.atkTargetId = null;
+        }
+      }
+    }
 
     for (const k of ['roar', 'frenzy', 'dash'] as const) {
       if (m.skills[k].cd > 0) m.skills[k].cd = Math.max(0, m.skills[k].cd - dt);
@@ -5539,7 +6756,8 @@ export class GameEngine implements WorldView {
       }
     }
 
-    const slowMoveMult = m.slowT > 0 ? Math.max(0.45, 1 - m.slowPct) : 1;
+    const slowMoveMult = m.slowT > 0 ? Math.max(1 - Config.FROST_MAX_SLOW, 1 - m.slowPct) : 1;
+    const windupMoveMult = m.atkPhase === 'windup' ? 0.42 : m.atkPhase === 'recover' ? 0.78 : 1;
     const hunterMult = m.hunterChaseActive ? Config.MONSTER_HUNTER_SPEED_MULT : 1;
     const phantomStepMult = m.phantomStepT > 0 ? 1.45 : 1;
     const bloodMoonMult =
@@ -5566,53 +6784,90 @@ export class GameEngine implements WorldView {
       }
     }
 
+    const perfectSpdMult = (m.perfectBuffT ?? 0) > 0 ? PERFECT_DODGE_SPEED_MULT : 1;
     const spd =
       m.speed *
       trapStalkerMult *
       phantomStepMult *
       bloodMoonMult *
       hunterMult *
+      perfectSpdMult *
       this.monsterSkillEngine.getMoveSpeedMultiplier(m.y) *
       this.monsterRaceEngine.getMoveSpeedMultiplier() *
       (m.skills.frenzy.act > 0 ? 1.25 : 1) *
       (m.skills.dash.act > 0 ? 2.1 : 1) *
-      slowMoveMult;
+      slowMoveMult *
+      windupMoveMult;
     const prevX = m.x;
     const prevY = m.y;
-    if (mag > 0.05) {
+
+    if ((m.dodgeT ?? 0) > 0) {
+      m.dodgeT = Math.max(0, (m.dodgeT ?? 0) - dt);
+      const dashStep = MONSTER_DODGE_SPEED * dt;
       this.nav.moveWithCollision(
         m,
-        (m.vx / Math.max(1, mag)) * spd * dt,
-        (m.vy / Math.max(1, mag)) * spd * dt,
+        (m.dodgeDirX ?? 0) * dashStep,
+        (m.dodgeDirY ?? 0) * dashStep,
         this.rooms,
         true,
       );
-      if (
-        (m.skills.dash.act > 0 ||
-          this.monsterSkillEngine.shadowDashTimer > 0 ||
-          this.monsterRaceEngine.hunterLeapTimer > 0 ||
-          m.phantomStepT > 0 ||
-          m.hunterChaseActive) &&
-        Math.random() <
-          (m.skills.dash.act > 0 ||
-          this.monsterSkillEngine.shadowDashTimer > 0 ||
-          this.monsterRaceEngine.hunterLeapTimer > 0 ||
-          m.phantomStepT > 0
-            ? 0.6
-            : 0.22)
-      ) {
+      m.moveVelX = (m.dodgeDirX ?? 0) * MONSTER_DODGE_SPEED * 0.5;
+      m.moveVelY = (m.dodgeDirY ?? 0) * MONSTER_DODGE_SPEED * 0.5;
+      if (m.afterimages.length < 7) {
         m.afterimages.push({
           x: m.x,
           y: m.y,
           facing: m.facing,
-          a:
-            m.skills.dash.act > 0 ||
+          a: 0.72,
+        });
+      }
+    } else {
+      // Weighted heavy mass inertia for predatory Monster movement
+      const desVx = mag > 0.05 ? (m.vx / Math.max(1, mag)) * spd : 0;
+      const desVy = mag > 0.05 ? (m.vy / Math.max(1, mag)) * spd : 0;
+      const dashBoost = m.skills.dash.act > 0 || m.phantomStepT > 0 ? 20 : 10.5;
+      const blend = Math.min(1, dt * (mag > 0.05 ? dashBoost : 12.5));
+      m.moveVelX = (m.moveVelX ?? 0) + (desVx - (m.moveVelX ?? 0)) * blend;
+      m.moveVelY = (m.moveVelY ?? 0) + (desVy - (m.moveVelY ?? 0)) * blend;
+      const mvMag = Math.hypot(m.moveVelX, m.moveVelY);
+      if (mvMag > 4) {
+        this.nav.moveWithCollision(
+          m,
+          m.moveVelX * dt,
+          m.moveVelY * dt,
+          this.rooms,
+          true,
+        );
+        if (
+          (m.skills.dash.act > 0 ||
+            this.monsterSkillEngine.shadowDashTimer > 0 ||
+            this.monsterRaceEngine.hunterLeapTimer > 0 ||
+            m.phantomStepT > 0 ||
+            m.hunterChaseActive) &&
+          Math.random() <
+            (m.skills.dash.act > 0 ||
             this.monsterSkillEngine.shadowDashTimer > 0 ||
             this.monsterRaceEngine.hunterLeapTimer > 0 ||
             m.phantomStepT > 0
-              ? 0.65
-              : 0.42,
-        });
+              ? 0.6
+              : 0.22)
+        ) {
+          m.afterimages.push({
+            x: m.x,
+            y: m.y,
+            facing: m.facing,
+            a:
+              m.skills.dash.act > 0 ||
+              this.monsterSkillEngine.shadowDashTimer > 0 ||
+              this.monsterRaceEngine.hunterLeapTimer > 0 ||
+              m.phantomStepT > 0
+                ? 0.65
+                : 0.42,
+          });
+        }
+      } else if (mag <= 0.05) {
+        m.moveVelX = 0;
+        m.moveVelY = 0;
       }
     }
 
@@ -5620,11 +6875,11 @@ export class GameEngine implements WorldView {
       this.monsterKnockbackAccum = Math.max(0, this.monsterKnockbackAccum - dt * 32);
     }
 
-    // Anti-Stuck Watchdog for Monster (never snap backward when attacking or pressing against a door)
+    // Anti-Stuck Watchdog for Monster (exact 2-tile door AABB check so doors never bounce Monster back)
     let nearClosedDoor = false;
     for (let ri = 0; ri < this.rooms.length; ri++) {
       const rm = this.rooms[ri];
-      if (!rm.doorBroken && Math.hypot(rm.door.x - m.x, rm.door.y - m.y) <= 74) {
+      if (!rm.doorBroken && this.distanceToDoorBox(rm, m.x, m.y) <= m.radius + 48) {
         nearClosedDoor = true;
         break;
       }
@@ -5680,13 +6935,19 @@ export class GameEngine implements WorldView {
       }
     } else m.state = 'IDLE';
 
-    // Center summoning circle HP regen
-    if (
-      Math.hypot(m.x - Config.CENTER_X, m.y - Config.CENTER_Y) <= Config.CIRCLE_R + 12 &&
-      m.hp < m.maxHp
-    ) {
+    // Center summoning circle HP regen + Out-of-Combat Corridor Stalker Recovery (4.5s)
+    const inCenterSanctuary =
+      Math.hypot(m.x - Config.CENTER_X, m.y - Config.CENTER_Y) <= Config.CIRCLE_R + 12;
+    if (inCenterSanctuary && m.hp < m.maxHp) {
       m.hp = Math.min(m.maxHp, m.hp + m.maxHp * 0.065 * dt);
       if (Math.random() < 0.25) this.spawnParticles(m.x, m.y - 6, '#c084fc', 1, 32);
+    } else if (
+      this.phase === 'NIGHT' &&
+      (m.outOfCombatT ?? 0) >= MONSTER_CORRIDOR_REGEN_DELAY &&
+      m.hp < m.maxHp
+    ) {
+      m.hp = Math.min(m.maxHp, m.hp + m.maxHp * MONSTER_CORRIDOR_REGEN_PCT * dt);
+      if (Math.random() < 0.14) this.spawnParticles(m.x, m.y - 8, '#be123c', 1, 20);
     }
 
     this.monsterTryAttack(false);
@@ -5791,6 +7052,15 @@ export class GameEngine implements WorldView {
           }
         }
         if (hitSurv) {
+          if ((hitSurv.dodgeIframeT ?? 0) > 0) {
+            if (hitSurv.isPlayer) {
+              this.triggerPerfectDodge('survivor', p.px, p.py);
+            } else {
+              this.spawnFloat(hitSurv.x, hitSurv.y - 24, 'EVADED!', '#38bdf8');
+            }
+            this.projectiles.splice(i, 1);
+            continue;
+          }
           let kbX = 0;
           let kbY = 0;
           if (p.knockback > 0) {
@@ -5803,6 +7073,68 @@ export class GameEngine implements WorldView {
           this.applyDamageToSurvivor(hitSurv, p.dmg, p.shooterId, kbX, kbY, p.col);
           this.projectiles.splice(i, 1);
           continue;
+        }
+      }
+
+      // 3b. Real spatial flight collision against Monster (replaces unfair auto-homing on arrival!)
+      const isMonsterTargeted =
+        !this.crateTargetedProjectiles.has(p) &&
+        !this.pvpTargetedProjectiles.has(p) &&
+        !this.decoyShadowProjectiles.has(p) &&
+        !this.alliedDemonProjectiles.has(p) &&
+        p.targetZombieId === undefined;
+      if (isMonsterTargeted && m && m.hp > 0) {
+        const mHitR = m.radius * (m.scale || 1) + (p.source === 'turret' ? 9 : 11);
+        const segHit = segmentIntersectsCircle(p.px, p.py, nextX, nextY, m.x, m.y - 12, mHitR);
+        if (segHit) {
+          // Strict room-bound check: turret bolts never tag a Monster that already escaped across the hallway
+          let blockedByRoomZone = false;
+          if (p.source === 'turret' && !p.shooterId && p.sourceRoomId !== undefined) {
+            const srcRm = this.rooms[p.sourceRoomId];
+            if (srcRm && !this.inRoom(m.x, m.y, srcRm)) {
+              const outNorm = srcRm.side === 'left' ? 1 : -1;
+              const mDepth = (m.x - srcRm.door.x) * outNorm;
+              if (
+                mDepth > TURRET_DOOR_PORCH_DEPTH + 20 ||
+                Math.abs(m.y - srcRm.door.y) > TURRET_DOOR_PORCH_HALF_W + 20 ||
+                (srcRm.side === 'left' && m.x > Config.CENTER_X - 8) ||
+                (srcRm.side === 'right' && m.x < Config.CENTER_X + 8)
+              ) {
+                blockedByRoomZone = true;
+              }
+            }
+          }
+          if (!blockedByRoomZone) {
+            let kbX = 0;
+            let kbY = 0;
+            if (p.knockback > 0) {
+              const kdx = p.tx - p.px;
+              const kdy = p.ty - p.py;
+              const kd = Math.max(1, Math.hypot(kdx, kdy));
+              kbX = (kdx / kd) * p.knockback;
+              kbY = (kdy / kd) * p.knockback;
+            }
+            if ((m.dodgeIframeT ?? 0) > 0) {
+              if (m.isPlayer) {
+                this.triggerPerfectDodge('monster', p.px, p.py);
+              } else {
+                this.spawnFloat(m.x, m.y - 32, 'EVADED!', '#fbbf24');
+              }
+            } else if (p.source === 'turret' && !p.shooterId && m.phantomStepT > 0) {
+              this.spawnParticles(m.x, m.y - 12, '#c084fc', 3, 60);
+              this.spawnFloat(m.x, m.y - 32, 'PHASED!', '#c084fc');
+            } else {
+              this.monsterDmgOpts.knockbackX = kbX;
+              this.monsterDmgOpts.knockbackY = kbY;
+              this.monsterDmgOpts.particleCol = p.col;
+              this.monsterDmgOpts.fromFirearm = p.source === 'shotgun' || p.shooterId !== undefined;
+              this.monsterDmgOpts.fromTurretOrGun =
+                p.source === 'turret' || p.source === 'shotgun';
+              this.applyDamageToMonster(p.dmg, p.isPlayer, this.monsterDmgOpts);
+            }
+            this.projectiles.splice(i, 1);
+            continue;
+          }
         }
       }
 
@@ -5834,10 +7166,28 @@ export class GameEngine implements WorldView {
             }
           }
           if (z) {
-            this.applyDamageToZombie(z, p.dmg, p.shooterId, kbX, kbY);
+            const isBotGunShot = !p.isPlayer && p.shooterId !== undefined;
+            const hitZ =
+              !isBotGunShot || Math.hypot(p.tx - z.x, p.ty - (z.y - 10)) <= z.radius + 18;
+            if (hitZ) {
+              this.applyDamageToZombie(z, p.dmg, p.shooterId, kbX, kbY);
+            } else {
+              this.spawnParticles(p.tx, p.ty, '#94a3b8', 2, 45);
+            }
           }
         } else if (m && m.hp > 0) {
-          if (p.source === 'turret' && !p.shooterId && m.phantomStepT > 0) {
+          // Real spatial arrival check (zero auto-homing! Dodging or stepping back genuinely evades shots)
+          const arrivalHitR = m.radius * (m.scale || 1) + (p.source === 'turret' ? 12 : 16);
+          const hitM = Math.hypot(nextX - m.x, nextY - (m.y - 12)) <= arrivalHitR;
+          if (!hitM) {
+            this.spawnParticles(nextX, nextY, '#94a3b8', 2, 45);
+          } else if ((m.dodgeIframeT ?? 0) > 0) {
+            if (m.isPlayer) {
+              this.triggerPerfectDodge('monster', p.px, p.py);
+            } else {
+              this.spawnFloat(m.x, m.y - 32, 'EVADED!', '#fbbf24');
+            }
+          } else if (p.source === 'turret' && !p.shooterId && m.phantomStepT > 0) {
             this.spawnParticles(m.x, m.y - 12, '#c084fc', 3, 60);
             this.spawnFloat(m.x, m.y - 32, 'PHASED!', '#c084fc');
           } else {
@@ -5845,6 +7195,8 @@ export class GameEngine implements WorldView {
             this.monsterDmgOpts.knockbackY = kbY;
             this.monsterDmgOpts.particleCol = p.col;
             this.monsterDmgOpts.fromFirearm = p.source === 'shotgun' || p.shooterId !== undefined;
+            this.monsterDmgOpts.fromTurretOrGun =
+              p.source === 'turret' || p.source === 'shotgun';
             this.applyDamageToMonster(p.dmg, p.isPlayer, this.monsterDmgOpts);
           }
         }

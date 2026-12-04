@@ -477,28 +477,20 @@ function ActiveSkillTouchButton({
         </svg>
       )}
 
-      <MonsterSkillIcon
-        skill={skill}
-        className={`${compact ? 'w-4 h-4' : 'w-[18px] h-[18px]'} ${tierStyle.accentText} shrink-0`}
-      />
-      <span className="text-[7px] font-black tracking-[0.08em] leading-none text-slate-100">
-        {getShortSkillLabel(skill)}
-      </span>
-
-      {/* Cooldown / Lock Scrim + Numeric Countdown */}
-      {(locked || onCooldown) && !isActive && (
-        <div className="absolute inset-0 bg-[#05070e]/78 flex items-center justify-center pointer-events-none">
-          <span className="text-[12px] font-black font-mono-num tabular-nums text-white">
-            {locked ? 'LOCK' : `${formatCooldownSeconds(cooldownSec)}s`}
-          </span>
-        </div>
-      )}
-
-      {/* Active Timer Readout */}
-      {isActive && (
-        <span className="absolute top-0.5 right-1/2 translate-x-1/2 text-[8px] font-black font-mono-num tabular-nums text-white drop-shadow">
-          {formatCooldownSeconds(activeRemainingSec)}s
+      {(locked || onCooldown) && !isActive ? (
+        <span className="text-[11px] font-black font-mono-num tabular-nums text-white pointer-events-none">
+          {locked ? 'LOCK' : `${formatCooldownSeconds(cooldownSec)}s`}
         </span>
+      ) : (
+        <>
+          <MonsterSkillIcon
+            skill={skill}
+            className={`${compact ? 'w-4 h-4' : 'w-[18px] h-[18px]'} ${tierStyle.accentText} shrink-0`}
+          />
+          <span className="text-[7px] font-black tracking-[0.06em] leading-none text-slate-100">
+            {isActive ? `${formatCooldownSeconds(activeRemainingSec)}s` : getShortSkillLabel(skill)}
+          </span>
+        </>
       )}
     </button>
   );
@@ -532,7 +524,7 @@ function RaceAbilityTouchButton({
   const lowMana = levelUnlocked && !onCooldown && !isActive && currentMana + 1e-6 < ability.manaCost;
   const disabled = !levelUnlocked || isPrep || onCooldown || lowMana;
 
-  const radius = 20;
+  const radius = 17.5;
   const circumference = 2 * Math.PI * radius;
   const maxCd = Math.max(0.01, ability.cooldownSec);
   const cdProgress = onCooldown ? Math.max(0, Math.min(1, cooldownSec / maxCd)) : 0;
@@ -567,40 +559,40 @@ function RaceAbilityTouchButton({
                 ? 'rgba(255,255,255,0.22)'
                 : ability.accentColor,
       }}
-      className={`relative w-[46px] h-[46px] rounded-full border-2 flex flex-col items-center justify-center select-none overflow-hidden transition-all duration-100 shadow-[0_6px_16px_rgba(0,0,0,0.75)] ${
+      className={`relative w-[42px] h-[42px] rounded-full border-2 flex flex-col items-center justify-center select-none overflow-hidden transition-all duration-100 shadow-[0_6px_16px_rgba(0,0,0,0.75)] ${
         isActive
-          ? 'bg-[#2a0c21] text-white shadow-[0_0_18px_rgba(217,70,239,0.55)] cursor-pointer active:scale-95'
+          ? 'bg-[#2a0c21] text-white shadow-[0_0_16px_rgba(217,70,239,0.55)] cursor-pointer active:scale-95'
           : !levelUnlocked
-            ? 'bg-[#0c0910] text-slate-500 cursor-not-allowed opacity-75'
+            ? 'bg-[#09070f] text-amber-300/90 cursor-not-allowed'
             : lowMana
-              ? 'bg-[#120b16] text-slate-400 cursor-not-allowed opacity-45'
+              ? 'bg-[#120b16] text-slate-400 cursor-not-allowed opacity-55'
               : disabled
-                ? 'bg-[#130c18] text-slate-300 cursor-not-allowed'
+                ? 'bg-[#120b16] text-slate-300 cursor-not-allowed'
                 : 'bg-[#1b0b18] text-white cursor-pointer active:scale-92'
       }`}
     >
       {/* Radial Cooldown / Active Duration Ring */}
       {(onCooldown || isActive) && levelUnlocked && (
         <svg
-          viewBox="0 0 46 46"
+          viewBox="0 0 42 42"
           className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
           aria-hidden="true"
         >
           <circle
-            cx="23"
-            cy="23"
+            cx="21"
+            cy="21"
             r={radius}
             fill="none"
             stroke="rgba(255,255,255,0.12)"
-            strokeWidth="2.8"
+            strokeWidth="2.5"
           />
           <circle
-            cx="23"
-            cy="23"
+            cx="21"
+            cy="21"
             r={radius}
             fill="none"
             stroke={isActive ? '#ffffff' : ability.accentColor}
-            strokeWidth="2.8"
+            strokeWidth="2.5"
             strokeLinecap="round"
             strokeDasharray={circumference}
             strokeDashoffset={dashOffset}
@@ -608,47 +600,34 @@ function RaceAbilityTouchButton({
         </svg>
       )}
 
-      <span style={{ color: levelUnlocked && !lowMana ? ability.accentColor : undefined }}>
-        <MonsterRaceAbilityIcon ability={ability} className="w-3.5 h-3.5 shrink-0" />
-      </span>
-      <span className="text-[6.5px] font-black tracking-[0.06em] leading-none mt-0.5 text-slate-100">
-        {ability.shortLabel}
-      </span>
-      <span
-        className={`text-[7px] font-black font-mono-num tabular-nums leading-none mt-0.5 ${
-          lowMana ? 'text-rose-400' : 'text-fuchsia-300'
-        }`}
-      >
-        {ability.manaCost}M
-      </span>
-
-      {/* Locked by Monster Menu Level */}
-      {!levelUnlocked && (
+      {/* Mutually Exclusive Visual States (ZERO bleeding / colliding text) */}
+      {!levelUnlocked ? (
         <div
           data-testid={`monster-race-lock-${ability.id}`}
-          className="absolute inset-0 bg-[#07060d]/84 flex flex-col items-center justify-center gap-0.5 pointer-events-none text-amber-300/90"
+          className="flex flex-col items-center justify-center gap-0.5 pointer-events-none text-amber-300/90"
         >
-          <PadlockGlyph className="w-3.5 h-3.5" />
-          <span className="text-[7px] font-black font-mono-num leading-none">
+          <PadlockGlyph className="w-3.5 h-3.5 shrink-0" />
+          <span className="text-[7px] font-black font-mono-num leading-none tracking-tight">
             LV.{ability.unlockLevel}
           </span>
         </div>
-      )}
-
-      {/* Prep Lock or Cooldown Countdown Scrim */}
-      {levelUnlocked && (isPrep || onCooldown) && !isActive && (
-        <div className="absolute inset-0 bg-[#05070e]/78 flex items-center justify-center pointer-events-none">
-          <span className="text-[11px] font-black font-mono-num tabular-nums text-white">
-            {isPrep ? 'PREP' : `${formatCooldownSeconds(cooldownSec)}s`}
+      ) : (isPrep || onCooldown) && !isActive ? (
+        <span className="text-[9.5px] font-black font-mono-num tabular-nums text-slate-100 pointer-events-none leading-none">
+          {isPrep ? 'PREP' : `${formatCooldownSeconds(cooldownSec)}s`}
+        </span>
+      ) : (
+        <div className="flex flex-col items-center justify-center pointer-events-none">
+          <span style={{ color: !lowMana ? ability.accentColor : undefined }}>
+            <MonsterRaceAbilityIcon ability={ability} className="w-3.5 h-3.5 shrink-0" />
+          </span>
+          <span
+            className={`text-[7px] font-black font-mono-num tabular-nums leading-none mt-0.5 ${
+              isActive ? 'text-white' : lowMana ? 'text-rose-400' : 'text-fuchsia-200'
+            }`}
+          >
+            {isActive ? `${formatCooldownSeconds(activeRemainingSec)}s` : `${ability.manaCost}M`}
           </span>
         </div>
-      )}
-
-      {/* Active Buff Countdown */}
-      {isActive && (
-        <span className="absolute top-0.5 right-1/2 translate-x-1/2 text-[7.5px] font-black font-mono-num tabular-nums text-white drop-shadow">
-          {formatCooldownSeconds(activeRemainingSec)}s
-        </span>
       )}
     </button>
   );
@@ -662,6 +641,7 @@ export interface MonsterMatchHUDProps {
   engine: GameEngine;
   hud: HudSnapshot;
   onAttack: () => void;
+  onDodge?: () => void;
   onSyncHud: () => void;
 }
 
@@ -669,6 +649,7 @@ export function MonsterMatchHUD({
   engine,
   hud,
   onAttack,
+  onDodge,
   onSyncHud,
 }: MonsterMatchHUDProps) {
   const [revision, setRevision] = useState(0);
@@ -921,18 +902,10 @@ export function MonsterMatchHUD({
     raceEngine.emeraldTeleportWindowTimer > 0 &&
     raceEngine.emeraldTeleportTargetId !== null;
 
-  // Monster match XP bar metrics
-  const monsSnap = hud.monster;
-  const xpPct = monsSnap
-    ? monsSnap.isMaxLv
-      ? 100
-      : Math.min(100, (monsSnap.xp / Math.max(1, monsSnap.nextXp)) * 100)
-    : 0;
-
   return (
     <div
       data-testid="monster-match-hud"
-      className="absolute inset-0 z-20 pointer-events-none flex flex-col justify-end p-2.5"
+      className="absolute inset-0 z-20 pointer-events-none flex flex-col justify-end px-2 pb-2.5"
     >
       {/* ================================================================== */}
       {/* 1. COMPACT 2-CARD LEVEL-UP DRAFT MODAL                             */}
@@ -1272,17 +1245,17 @@ export function MonsterMatchHUD({
       )}
 
       {/* ================================================================== */}
-      {/* 3. BOTTOM THUMB-ZONE HUD: LEFT CRYSTAL/XP DOCK + RIGHT SKILLS      */}
+      {/* 3. BOTTOM THUMB-ZONE ROW: LEFT CRYSTAL/HEAL/SHOP + RIGHT SKILLS    */}
       {/* ================================================================== */}
-      <div className="flex items-end justify-between gap-2">
-        {/* BOTTOM-LEFT: Blood Crystal Counter + Heal + Shop Toggle + LV/XP */}
+      <div className="flex items-end justify-between gap-1.5 w-full">
+        {/* BOTTOM-LEFT: Compact Crystal Counter + Quick HEAL & SHOP Pills */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto flex flex-col gap-1.5 min-w-0 max-w-[162px]"
+          className="pointer-events-auto flex flex-col items-start gap-1.5 shrink-0"
         >
-          {/* Equipped Passive Icons (clean unboxed strip) */}
+          {/* Equipped Passive Icons (clean compact strip above pills when owned) */}
           {passiveSkillDefs.length > 0 && (
-            <div className="flex items-center gap-1 flex-wrap px-0.5" aria-label="Equipped passive skills">
+            <div className="flex items-center gap-1 flex-wrap" aria-label="Equipped passive skills">
               {passiveSkillDefs.map((sk) => {
                 const tStyle = TIER_STYLES[sk.tier];
                 return (
@@ -1298,36 +1271,45 @@ export function MonsterMatchHUD({
             </div>
           )}
 
-          {/* Blood Crystal Action Row: Counter + Quick Heal + Shop Toggle */}
           <div className="flex items-center gap-1">
-            {/* Quick Heal (+30% HP, 1 Crystal, 8s CD) */}
+            {/* Compact Crystal Counter Pill */}
+            <div
+              title="Blood Crystals"
+              className="h-9 px-2 rounded-full border border-rose-500/45 bg-[#160812]/94 flex items-center gap-1 shadow-[0_4px_12px_rgba(0,0,0,0.65)] shrink-0"
+            >
+              <BloodCrystalGlyph className="w-3.5 h-3.5 shrink-0" />
+              <span
+                data-testid="monster-crystal-count"
+                className="text-[11px] font-black font-mono-num tabular-nums text-rose-100 leading-none"
+              >
+                {crystals}
+              </span>
+            </div>
+
+            {/* Quick HEAL Pill (+30% HP, 1 Crystal, 8s CD) */}
             <button
               type="button"
               tabIndex={-1}
               data-testid="monster-crystal-heal-btn"
+              title="Spend 1 Blood Crystal to heal +30% HP"
               disabled={!canHeal}
               onClick={(e) => {
                 e.stopPropagation();
                 handleBloodCrystalHeal();
                 e.currentTarget.blur();
               }}
-              className={`relative min-h-[44px] px-2 rounded-xl border flex items-center gap-1.5 overflow-hidden transition-transform ${
+              className={`relative h-9 px-2.5 rounded-full border flex items-center gap-1 overflow-hidden transition-transform shrink-0 ${
                 canHeal
-                  ? 'bg-[#0a241b]/95 border-emerald-400/80 text-emerald-100 cursor-pointer active:scale-95 shadow-[0_4px_14px_rgba(16,185,129,0.3)]'
+                  ? 'bg-[#0a241b]/95 border-emerald-400/80 text-emerald-100 cursor-pointer active:scale-95 shadow-[0_4px_12px_rgba(16,185,129,0.28)]'
                   : 'bg-[#090d16]/92 border-white/14 text-slate-400 cursor-not-allowed'
               }`}
             >
               <HealCrossGlyph
-                className={`w-4 h-4 shrink-0 ${canHeal ? 'text-emerald-400' : 'text-slate-500'}`}
+                className={`w-3.5 h-3.5 shrink-0 ${canHeal ? 'text-emerald-400' : 'text-slate-500'}`}
               />
-              <div className="flex flex-col items-start leading-none">
-                <span className="text-[9.5px] font-black tracking-wide whitespace-nowrap">
-                  +30% HP
-                </span>
-                <span className="text-[8.5px] font-bold font-mono-num tabular-nums text-rose-300 mt-0.5 whitespace-nowrap">
-                  {healCd > 0 ? `${Math.ceil(healCd)}s CD` : isMonsterFullHp ? 'FULL' : '1 CRYS'}
-                </span>
-              </div>
+              <span className="text-[9.5px] font-black tracking-wide leading-none whitespace-nowrap">
+                {healCd > 0 ? `${Math.ceil(healCd)}s` : 'HEAL'}
+              </span>
               {healCd > 0 && (
                 <div
                   className="absolute bottom-0 left-0 h-0.5 bg-emerald-400"
@@ -1336,7 +1318,7 @@ export function MonsterMatchHUD({
               )}
             </button>
 
-            {/* Blood Crystal Counter + Skill Shop Toggle */}
+            {/* Quick SHOP Pill */}
             <button
               type="button"
               tabIndex={-1}
@@ -1347,47 +1329,25 @@ export function MonsterMatchHUD({
                 setPendingShopBuyId(null);
                 e.currentTarget.blur();
               }}
-              className={`min-h-[44px] px-2.5 rounded-xl border flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform shadow-[0_4px_14px_rgba(0,0,0,0.65)] ${
+              className={`relative h-9 px-2.5 rounded-full border flex items-center gap-1 cursor-pointer active:scale-95 transition-transform shadow-[0_4px_12px_rgba(0,0,0,0.65)] shrink-0 ${
                 shopOpen
                   ? 'bg-rose-950/95 border-rose-400 text-white'
                   : canAffordAnyShopSkill
-                    ? 'bg-[#1b0b14]/95 border-rose-400/80 text-rose-100'
-                    : 'bg-[#090d16]/92 border-rose-500/40 text-slate-100'
+                    ? 'bg-[#1f0a15]/95 border-rose-400/85 text-rose-100'
+                    : 'bg-[#090d16]/92 border-rose-500/40 text-slate-200'
               }`}
             >
-              <BloodCrystalGlyph className="w-4 h-4 shrink-0" />
-              <div className="flex flex-col items-start leading-none">
-                <span
-                  data-testid="monster-crystal-count"
-                  className="text-[12px] font-black font-mono-num tabular-nums text-rose-200"
-                >
-                  {crystals}
-                </span>
-                <span className="text-[8px] font-black tracking-[0.08em] uppercase text-slate-300 mt-0.5">
-                  {shopOpen ? 'CLOSE' : 'SHOP'}
-                </span>
-              </div>
-            </button>
-          </div>
-
-          {/* Compact Monster Match Level / XP / Slot Cap Readout */}
-          <div className="bg-[#090d16]/92 border border-rose-500/35 rounded-xl px-2 py-1.5 flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2 text-[9px] font-extrabold font-mono-num tabular-nums">
-              <span className="text-rose-300">LV.{monsSnap?.lv ?? hud.monsterLv}</span>
-              <span className="text-slate-400">
-                SLOTS {skillEngine.slottedSkills.length}/{skillEngine.slotCap}
+              {canAffordAnyShopSkill && !shopOpen && (
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-300 shrink-0" aria-hidden="true" />
+              )}
+              <span className="text-[9.5px] font-black tracking-wider uppercase leading-none whitespace-nowrap">
+                {shopOpen ? 'CLOSE' : 'SHOP'}
               </span>
-            </div>
-            <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-rose-500 transition-[width] duration-150"
-                style={{ width: `${xpPct}%` }}
-              />
-            </div>
+            </button>
           </div>
         </div>
 
-        {/* BOTTOM-RIGHT: Teleport Prompt + Slotted Actives + Mana Bar + 3 Race Abilities + CLAW */}
+        {/* BOTTOM-RIGHT: Slim Mana Bar directly above 3 Circular Race Buttons + Large Tactile CLAW */}
         <div
           data-testid="monster-skill-cluster"
           onPointerDown={(e) => e.stopPropagation()}
@@ -1404,63 +1364,138 @@ export function MonsterMatchHUD({
                 handleTeleportToVictim();
                 e.currentTarget.blur();
               }}
-              className="animate-pulse min-h-[38px] px-3 py-1.5 rounded-xl border-2 border-emerald-300 bg-gradient-to-r from-[#1a0b2e] via-[#4c1d95] to-[#065f46] text-white shadow-[0_0_22px_rgba(52,211,153,0.65)] flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
+              className="animate-pulse min-h-[34px] px-2.5 py-1 rounded-full border-2 border-emerald-300 bg-gradient-to-r from-[#1a0b2e] via-[#4c1d95] to-[#065f46] text-white shadow-[0_0_18px_rgba(52,211,153,0.6)] flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
             >
-              <TeleportBlinkGlyph className="w-4 h-4 text-emerald-300 shrink-0" />
-              <span className="text-[10px] font-black tracking-[0.08em] uppercase whitespace-nowrap">
-                Teleport to Victim
-              </span>
-              <span className="text-[10px] font-black font-mono-num tabular-nums text-emerald-200 whitespace-nowrap">
-                {raceEngine.emeraldTeleportWindowTimer.toFixed(1)}s
+              <TeleportBlinkGlyph className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span className="text-[9.5px] font-black tracking-wider uppercase whitespace-nowrap">
+                TELEPORT {raceEngine.emeraldTeleportWindowTimer.toFixed(1)}s
               </span>
             </button>
           )}
 
-          {/* Upper Row: Equipped Draft/Crystal Active Skills (e.g. King of Night, Hellfire EMP, Summon Demons) */}
-          {slottedActives.length > 0 && (
-            <div className="flex items-center justify-end gap-1.5">
-              {slottedActives.map((sk) => (
-                <ActiveSkillTouchButton
-                  key={sk.id}
-                  skill={sk}
-                  cooldownSec={skillEngine.getSkillCooldown(sk.id as MonsterSkillId)}
-                  activeRemainingSec={getActiveTimerForSkill(sk.id)}
-                  locked={isPrep}
-                  compact={compactSkillBtns}
-                  onActivate={handleActivateSkill}
-                />
-              ))}
-            </div>
-          )}
+          {/* Optional Slotted Draft/Crystal Active Skills + Ergonomic Monster DODGE button */}
+          <div className="flex items-center justify-end gap-1.5">
+            {slottedActives.map((sk) => (
+              <ActiveSkillTouchButton
+                key={sk.id}
+                skill={sk}
+                cooldownSec={skillEngine.getSkillCooldown(sk.id as MonsterSkillId)}
+                activeRemainingSec={getActiveTimerForSkill(sk.id)}
+                locked={isPrep}
+                compact={compactSkillBtns}
+                onActivate={handleActivateSkill}
+              />
+            ))}
 
-          {/* Crimson / Purple Mana Bar (0–100) directly above the Monster Race skill buttons */}
+            {!isPrep && (() => {
+              const mHud = hud.monster;
+              const cd = mHud?.dodgeCd ?? 0;
+              const maxCd = Math.max(0.1, mHud?.dodgeMaxCd ?? 2.1);
+              const ready = cd <= 0.02;
+              const pct = ready ? 1 : Math.max(0, 1 - cd / maxCd);
+              const circ = 2 * Math.PI * 19;
+              const threatPulse = ready && Boolean(mHud?.incomingThreat);
+              const counterActive = (mHud?.perfectBuffT ?? 0) > 0;
+              return (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="monster-dodge-btn"
+                  aria-label="Monster Evade Dash"
+                  disabled={!ready}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (ready) onDodge?.();
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.blur();
+                  }}
+                  className={`relative w-[46px] h-[46px] rounded-full border-2 flex flex-col items-center justify-center transition-transform shrink-0 shadow-[0_6px_16px_rgba(0,0,0,0.72)] ${
+                    threatPulse
+                      ? 'bg-[#7c2d12] border-amber-300 text-white cursor-pointer active:scale-90 animate-pulse shadow-[0_0_20px_rgba(251,191,36,0.75)]'
+                      : counterActive && ready
+                        ? 'bg-[#4c1d95] border-amber-300 text-amber-100 cursor-pointer active:scale-90 shadow-[0_0_18px_rgba(251,191,36,0.55)]'
+                        : ready
+                          ? 'bg-[#1c0c18]/95 hover:bg-[#2d1024] border-amber-400/80 text-amber-100 cursor-pointer active:scale-90'
+                          : 'bg-[#0f0812]/88 border-white/15 text-slate-400 opacity-75 cursor-not-allowed'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 44 44"
+                    className="pointer-events-none absolute inset-0 w-full h-full -rotate-90"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="22"
+                      cy="22"
+                      r="19"
+                      fill="none"
+                      stroke="rgba(255,255,255,0.12)"
+                      strokeWidth="2.8"
+                    />
+                    <circle
+                      cx="22"
+                      cy="22"
+                      r="19"
+                      fill="none"
+                      stroke={threatPulse ? '#fde047' : '#fbbf24'}
+                      strokeWidth="2.8"
+                      strokeDasharray={circ}
+                      strokeDashoffset={circ * (1 - pct)}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="w-3.5 h-3.5 text-amber-300"
+                    aria-hidden="true"
+                  >
+                    <path d="M5 12h11" />
+                    <path d="M12 6l6 6-6 6" />
+                    <path d="M3 8h4" />
+                    <path d="M3 16h4" />
+                  </svg>
+                  <span className="text-[7px] font-black tracking-[0.06em] leading-none mt-0.5 font-mono-num">
+                    {ready ? (threatPulse ? 'EVADE!' : 'DODGE') : `${cd.toFixed(1)}s`}
+                  </span>
+                </button>
+              );
+            })()}
+          </div>
+
+          {/* Slim Mana Bar directly above the 3 Race Buttons + CLAW */}
           <div
             data-testid="monster-mana-bar"
-            className="w-full min-w-[186px] px-2 py-1 rounded-lg border border-fuchsia-500/45 bg-[#0d0714]/92 shadow-[0_4px_14px_rgba(0,0,0,0.65)]"
+            className="w-[192px] px-2 py-1 rounded-lg border border-fuchsia-500/45 bg-[#0d0714]/94 shadow-[0_4px_12px_rgba(0,0,0,0.65)]"
           >
-            <div className="flex items-center justify-between gap-2 text-[8.5px] font-black tracking-[0.08em] uppercase leading-none">
-              <span className="text-fuchsia-300 truncate max-w-[110px]">{raceDef.name}</span>
+            <div className="flex items-center justify-between gap-2 text-[8px] font-black tracking-[0.06em] uppercase leading-none">
+              <span className="text-fuchsia-300 truncate">{raceDef.name}</span>
               <span
                 data-testid="monster-mana-value"
                 className="font-mono-num tabular-nums text-rose-200 shrink-0"
               >
-                {Math.floor(currentMana)}/{raceEngine.maxMana} MANA
+                {Math.floor(currentMana)}/{raceEngine.maxMana}
               </span>
             </div>
-            <div className="relative mt-1 h-2 rounded-full bg-[#1f0c1d] overflow-hidden border border-rose-900/70">
+            <div className="relative mt-1 h-1.5 rounded-full bg-[#1f0c1d] overflow-hidden border border-rose-900/70">
               <div
                 className="h-full bg-gradient-to-r from-[#dc2626] via-[#c026d3] to-[#7c3aed] transition-[width] duration-100"
                 style={{ width: `${manaPct}%` }}
               />
-              {/* 25 / 50 / 75 Mana tick markers */}
               <span className="pointer-events-none absolute inset-y-0 left-1/4 w-px bg-black/45" />
               <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-black/45" />
               <span className="pointer-events-none absolute inset-y-0 left-3/4 w-px bg-black/45" />
             </div>
           </div>
 
-          {/* Lower Primary Row: Selected Race's 3 Abilities + Claw Attack */}
-          <div className="flex items-end justify-end gap-1">
+          {/* Primary Row: 3 Clean Circular Race Buttons + Large Tactile CLAW Button */}
+          <div className="flex items-end justify-end gap-1.5">
             {raceDef.abilities.map((ability) => (
               <RaceAbilityTouchButton
                 key={ability.id}
@@ -1484,10 +1519,16 @@ export function MonsterMatchHUD({
                 onAttack();
                 e.currentTarget.blur();
               }}
-              className="w-[52px] h-[52px] rounded-full border-2 border-rose-400 bg-[#b91538] hover:bg-[#d61a43] text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-92 transition-transform shadow-[0_8px_22px_rgba(225,29,72,0.52)]"
+              className={`w-[54px] h-[54px] rounded-full border-2 text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-92 transition-transform shrink-0 ${
+                (hud.monster?.perfectBuffT ?? 0) > 0
+                  ? 'border-amber-300 bg-[#ca8a04] hover:bg-[#eab308] shadow-[0_0_24px_rgba(251,191,36,0.75)]'
+                  : 'border-rose-400 bg-[#b91538] hover:bg-[#d61a43] shadow-[0_8px_22px_rgba(225,29,72,0.55)]'
+              }`}
             >
-              <ClawGlyph className="w-[18px] h-[18px]" />
-              <span className="text-[7px] font-black tracking-[0.1em] leading-none">CLAW</span>
+              <ClawGlyph className="w-5 h-5" />
+              <span className="text-[7.5px] font-black tracking-[0.1em] leading-none">
+                {(hud.monster?.perfectBuffT ?? 0) > 0 ? 'CRIT!' : 'CLAW'}
+              </span>
             </button>
           </div>
         </div>

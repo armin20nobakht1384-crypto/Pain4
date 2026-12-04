@@ -28,6 +28,9 @@ export interface HellZoneFrustum {
   maxY: number;
 }
 
+export type HellDemonAtkPhase = 'idle' | 'windup' | 'strike' | 'recover';
+export type HellDemonAtkType = 'cleave' | 'thrust';
+
 export interface HellDemon {
   readonly id: number;
   x: number;
@@ -44,8 +47,17 @@ export interface HellDemon {
   aggro: boolean;
   patrolPhase: number;
   facing: 1 | -1;
+  aimAngle: number;
   lungeX: number;
   lungeY: number;
+  atkPhase: HellDemonAtkPhase;
+  atkPhaseT: number;
+  atkWindupDur: number;
+  atkType: HellDemonAtkType;
+  atkHeading: number;
+  strafeSign: 1 | -1;
+  swordTrailT: number;
+  perfectDodgedThisSwing: boolean;
 }
 
 export interface BloodCrystalPickup {
@@ -65,10 +77,24 @@ export interface HellZoneCallbacks {
   onSurvivorLavaDeath: (survivor: Survivor) => void;
   onMonsterDemonHit?: (x: number, y: number, dmg: number, killedDemon: boolean) => void;
   onDemonCounterHit?: (x: number, y: number, dmg: number) => void;
+  onMonsterPerfectDodgeDemon?: (demonX: number, demonY: number) => void;
   spawnParticles: (x: number, y: number, col: string, count: number, speed: number) => void;
   spawnFloat: (x: number, y: number, text: string, col: string) => void;
-  spawnSlashArc: (x: number, y: number, angle: number) => void;
-  playSound: (sound: 'bang' | 'cash' | 'breach' | 'click', intensity?: number) => void;
+  spawnSlashArc: (
+    x: number,
+    y: number,
+    angle: number,
+    style?: {
+      col?: string;
+      radius?: number;
+      spread?: number;
+      kind?: 'claw' | 'sword' | 'thrust' | 'club' | 'perfect';
+    },
+  ) => void;
+  playSound: (
+    sound: 'bang' | 'cash' | 'breach' | 'click' | 'swordWindup' | 'swordSlash',
+    intensity?: number,
+  ) => void;
   addShake: (amount: number) => void;
 }
 
@@ -125,11 +151,22 @@ export const INFERNAL_FEAST_CRYSTAL_DROP_BONUS =
 const MAX_BLOOD_CRYSTALS = 12;
 const EMBER_POOL_SIZE = 24;
 const SURVIVOR_TIMER_CAP = 8;
-const DEMON_AGGRO_RANGE = 135;
-const DEMON_MOVE_SPEED = 74;
+const DEMON_AGGRO_RANGE = 165;
+const DEMON_MOVE_SPEED = 78;
 const DEMON_PATROL_RADIUS = 26;
-const MONSTER_ATTACK_DEMON_RANGE_PAD = 28;
+const MONSTER_ATTACK_DEMON_RANGE_PAD = 32;
 const CRYSTAL_PICKUP_RANGE_PAD = 20;
+const DEMON_CLEAVE_WINDUP = 0.48;
+const DEMON_THRUST_WINDUP = 0.44;
+const DEMON_STRIKE_DUR = 0.16;
+const DEMON_RECOVER_DUR = 0.3;
+const DEMON_CLEAVE_RADIUS = 58;
+const DEMON_CLEAVE_HALF_ARC = 1.12; // ~128 deg wide sword sweep
+const DEMON_THRUST_LENGTH = 74;
+const DEMON_THRUST_HALF_W = 16;
+const TWO_PI = 6.2831853;
+const DASH_TELEGRAPH: number[] = [5, 4];
+const DASH_EMPTY: number[] = [];
 
 const DEMON_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [152, 1412],
@@ -216,18 +253,27 @@ export class HellZoneSystem {
         y: anchor[1],
         homeX: anchor[0],
         homeY: anchor[1],
-        radius: 14,
+        radius: 15,
         hp: HELL_DEMON_BASE_HP,
         maxHp: HELL_DEMON_BASE_HP,
         alive: true,
         respawnTimer: 0,
-        atkCd: 0.25,
+        atkCd: 0.35,
         hitT: 0,
         aggro: false,
         patrolPhase: i * 1.57,
         facing: i % 2 === 0 ? 1 : -1,
+        aimAngle: i % 2 === 0 ? 0 : Math.PI,
         lungeX: 0,
         lungeY: 0,
+        atkPhase: 'idle',
+        atkPhaseT: 0,
+        atkWindupDur: DEMON_CLEAVE_WINDUP,
+        atkType: i % 2 === 0 ? 'cleave' : 'thrust',
+        atkHeading: 0,
+        strafeSign: i % 2 === 0 ? 1 : -1,
+        swordTrailT: 0,
+        perfectDodgedThisSwing: false,
       };
     }
     this.demons = this._demons;
@@ -283,13 +329,22 @@ export class HellZoneSystem {
       d.maxHp = hp;
       d.alive = true;
       d.respawnTimer = 0;
-      d.atkCd = 0.25;
+      d.atkCd = 0.35;
       d.hitT = 0;
       d.aggro = false;
       d.patrolPhase = i * 1.57;
       d.facing = i % 2 === 0 ? 1 : -1;
+      d.aimAngle = i % 2 === 0 ? 0 : Math.PI;
       d.lungeX = 0;
       d.lungeY = 0;
+      d.atkPhase = 'idle';
+      d.atkPhaseT = 0;
+      d.atkWindupDur = DEMON_CLEAVE_WINDUP;
+      d.atkType = i % 2 === 0 ? 'cleave' : 'thrust';
+      d.atkHeading = 0;
+      d.strafeSign = i % 2 === 0 ? 1 : -1;
+      d.swordTrailT = 0;
+      d.perfectDodgedThisSwing = false;
     }
 
     for (let i = 0; i < this._bloodCrystals.length; i++) {
@@ -337,6 +392,64 @@ export class HellZoneSystem {
 
   isMonsterOutOfCombat(): boolean {
     return this.monsterCombatTimer <= 0;
+  }
+
+  /**
+   * Returns true if any living Hell Demon is currently winding up a sword telegraph
+   * that threatens (x, y) — used both for HUD Dodge pulse and Perfect Dodge early-read detection.
+   */
+  hasActiveTelegraphThreatening(x: number, y: number, pad = 26): boolean {
+    for (let i = 0; i < this._demons.length; i++) {
+      const d = this._demons[i];
+      if (!d.alive || d.atkPhase !== 'windup') continue;
+      if (this.isPointInDemonStrikeZone(d, x, y, pad)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Checks if a Monster dodge just evaded an imminent Hell Demon sword telegraph (<0.26s left)
+   * and marks that swing as perfect-dodged so it cannot double-trigger.
+   */
+  tryClaimImminentTelegraphDodge(x: number, y: number): { x: number; y: number } | null {
+    for (let i = 0; i < this._demons.length; i++) {
+      const d = this._demons[i];
+      if (!d.alive || d.atkPhase !== 'windup' || d.perfectDodgedThisSwing) continue;
+      if (d.atkPhaseT <= 0.28 && this.isPointInDemonStrikeZone(d, x, y, 22)) {
+        d.perfectDodgedThisSwing = true;
+        return { x: d.x, y: d.y };
+      }
+    }
+    return null;
+  }
+
+  private isPointInDemonStrikeZone(
+    d: HellDemon,
+    tx: number,
+    ty: number,
+    extraRadius: number,
+  ): boolean {
+    const dx = tx - d.x;
+    const dy = ty - d.y;
+    const dist = Math.hypot(dx, dy);
+    if (d.atkType === 'cleave') {
+      if (dist > DEMON_CLEAVE_RADIUS + extraRadius) return false;
+      if (dist <= 16) return true;
+      let diff = Math.atan2(dy, dx) - d.atkHeading;
+      while (diff > Math.PI) diff -= TWO_PI;
+      while (diff < -Math.PI) diff += TWO_PI;
+      return Math.abs(diff) <= DEMON_CLEAVE_HALF_ARC + 0.16;
+    }
+    // Piercing Thrust oriented corridor check
+    const c = Math.cos(d.atkHeading);
+    const s = Math.sin(d.atkHeading);
+    const forward = dx * c + dy * s;
+    const lateral = Math.abs(-dx * s + dy * c);
+    return (
+      forward >= -10 &&
+      forward <= DEMON_THRUST_LENGTH + extraRadius &&
+      lateral <= DEMON_THRUST_HALF_W + extraRadius * 0.65
+    );
   }
 
   clampActor(actor: { x: number; y: number; radius: number }): void {
@@ -513,9 +626,9 @@ export class HellZoneSystem {
 
     const monsterInHell = Boolean(monster && monsterAlive && this.isInside(monster.x, monster.y));
 
-    // 4. Update Hell Demons (patrol, aggro counter-damage, 30s respawn)
-    const counterCd = Math.max(0.75, monsterBaseAtkCd * 1.02);
-    const demonLungeDamp = Math.exp(-14 * dt);
+    // 4. Update Hell Demons (sword-armed warriors with telegraphed Cleave & Thrust attacks, flanking & 30s respawn)
+    const counterCd = Math.max(0.85, monsterBaseAtkCd * 1.08);
+    const demonLungeDamp = Math.exp(-13 * dt);
 
     for (let i = 0; i < this._demons.length; i++) {
       const d = this._demons[i];
@@ -529,11 +642,15 @@ export class HellZoneSystem {
           d.maxHp = nextMaxHp;
           d.alive = true;
           d.respawnTimer = 0;
-          d.atkCd = 0.25;
+          d.atkCd = 0.35;
           d.hitT = 0;
           d.aggro = false;
           d.lungeX = 0;
           d.lungeY = 0;
+          d.atkPhase = 'idle';
+          d.atkPhaseT = 0;
+          d.swordTrailT = 0;
+          d.perfectDodgedThisSwing = false;
           callbacks.spawnParticles(d.x, d.y, '#ef4444', 8, 80);
         }
         continue;
@@ -541,9 +658,131 @@ export class HellZoneSystem {
 
       if (d.hitT > 0) d.hitT = Math.max(0, d.hitT - dt);
       if (d.atkCd > 0) d.atkCd = Math.max(0, d.atkCd - dt);
+      if (d.swordTrailT > 0) d.swordTrailT = Math.max(0, d.swordTrailT - dt);
       d.lungeX *= demonLungeDamp;
       d.lungeY *= demonLungeDamp;
       d.patrolPhase += dt;
+
+      // Step active sword attack state machine (windup -> strike -> recover -> idle)
+      if (d.atkPhase !== 'idle') {
+        d.atkPhaseT = Math.max(0, d.atkPhaseT - dt);
+        if (d.atkPhase === 'windup') {
+          // Slow menacing creep during windup while keeping heading locked so player can read & dodge!
+          const creep = DEMON_MOVE_SPEED * 0.16 * dt;
+          d.x += Math.cos(d.atkHeading) * creep;
+          d.y += Math.sin(d.atkHeading) * creep;
+          this.clampDemonToHell(d);
+
+          if (d.atkPhaseT <= 0) {
+            d.atkPhase = 'strike';
+            d.atkPhaseT = DEMON_STRIKE_DUR;
+            d.swordTrailT = 0.24;
+            d.atkCd = counterCd;
+
+            const hCos = Math.cos(d.atkHeading);
+            const hSin = Math.sin(d.atkHeading);
+            const isThrust = d.atkType === 'thrust';
+            const lungeAmp = isThrust ? 26 : 16;
+            d.lungeX = hCos * lungeAmp;
+            d.lungeY = hSin * lungeAmp;
+            if (isThrust) {
+              d.x += hCos * 16;
+              d.y += hSin * 16;
+              this.clampDemonToHell(d);
+            }
+
+            callbacks.playSound('swordSlash', 0.95);
+            callbacks.spawnSlashArc(
+              d.x + hCos * (isThrust ? 26 : 14),
+              d.y + hSin * (isThrust ? 26 : 14),
+              d.atkHeading,
+              {
+                col: isThrust ? '#fef08a' : '#fb923c',
+                radius: isThrust ? 56 : DEMON_CLEAVE_RADIUS - 4,
+                spread: isThrust ? 0.34 : DEMON_CLEAVE_HALF_ARC,
+                kind: isThrust ? 'thrust' : 'sword',
+              },
+            );
+            callbacks.spawnParticles(
+              d.x + hCos * 24,
+              d.y + hSin * 24,
+              isThrust ? '#fde047' : '#f97316',
+              8,
+              118,
+            );
+
+            // Spatial hit check against Monster (rewarding clean dodge or i-frame Perfect Dodge!)
+            if (monster && monsterAlive && monsterInHell) {
+              const inZone = this.isPointInDemonStrikeZone(
+                d,
+                monster.x,
+                monster.y,
+                monster.radius * 0.65,
+              );
+              if (inZone) {
+                if ((monster.dodgeIframeT ?? 0) > 0) {
+                  if (!d.perfectDodgedThisSwing) {
+                    d.perfectDodgedThisSwing = true;
+                    callbacks.onMonsterPerfectDodgeDemon?.(d.x, d.y);
+                  }
+                } else {
+                  const pct = isThrust
+                    ? HELL_DEMON_COUNTER_DMG_PCT * 1.45
+                    : HELL_DEMON_COUNTER_DMG_PCT * 1.25;
+                  const baseDmg = monster.maxHp * pct;
+                  const dmgMult = hasInfernalFeast ? INFERNAL_FEAST_DEMON_DMG_MULT : 1;
+                  const counterDmg = Math.max(1, Math.round(baseDmg * dmgMult));
+
+                  monster.hp = Math.max(0, monster.hp - counterDmg);
+                  monster.hitT = Math.max(monster.hitT, 0.18);
+                  this.markMonsterCombat();
+                  callbacks.addShake(isThrust ? 6.5 : 5.2);
+                  callbacks.playSound('bang', 0.85);
+                  callbacks.spawnParticles(monster.x, monster.y - 6, '#fb923c', 8, 96);
+                  callbacks.spawnFloat(
+                    monster.x,
+                    monster.y - 28,
+                    isThrust ? `PIERCE -${counterDmg}` : `-${counterDmg}`,
+                    '#f97316',
+                  );
+                  callbacks.onDemonCounterHit?.(monster.x, monster.y, counterDmg);
+                }
+              }
+            }
+
+            // Also check if a stray Survivor is inside the Hell Demon's blade arc
+            for (let si = 0; si < survCount; si++) {
+              const sv = survivors[si];
+              if (!sv.alive || !this.isInside(sv.x, sv.y)) continue;
+              if (this.isPointInDemonStrikeZone(d, sv.x, sv.y, sv.radius * 0.7)) {
+                if ((sv.dodgeIframeT ?? 0) > 0) continue;
+                const sDmg = isThrust ? 26 : 20;
+                sv.hp = Math.max(0, sv.hp - sDmg);
+                sv.hitT = 0.25;
+                callbacks.spawnParticles(sv.x, sv.y - 6, '#ef4444', 8, 95);
+                callbacks.spawnFloat(sv.x, sv.y - 24, `-${sDmg}`, '#fb7185');
+                if (sv.hp <= 0) {
+                  callbacks.onSurvivorLavaDeath(sv);
+                }
+              }
+            }
+          }
+        } else if (d.atkPhase === 'strike') {
+          if (d.atkPhaseT <= 0) {
+            d.atkPhase = 'recover';
+            d.atkPhaseT = DEMON_RECOVER_DUR;
+          }
+        } else {
+          if (d.atkPhaseT <= 0) {
+            d.atkPhase = 'idle';
+            d.atkPhaseT = 0;
+            d.atkType = d.atkType === 'cleave' ? 'thrust' : 'cleave';
+            d.strafeSign = d.strafeSign === 1 ? -1 : 1;
+            d.perfectDodgedThisSwing = false;
+          }
+        }
+        continue;
+      }
 
       if (monster && monsterInHell) {
         const dx = monster.x - d.x;
@@ -556,33 +795,49 @@ export class HellZoneSystem {
 
         if (d.aggro) {
           const dist = Math.max(0.001, Math.sqrt(distSq));
+          const targetAng = Math.atan2(dy, dx);
+          let angDiff = targetAng - d.aimAngle;
+          while (angDiff > Math.PI) angDiff -= TWO_PI;
+          while (angDiff < -Math.PI) angDiff += TWO_PI;
+          d.aimAngle += angDiff * Math.min(1, dt * 11);
           if (Math.abs(dx) > 1) d.facing = dx >= 0 ? 1 : -1;
 
-          const stopDist = monster.radius + d.radius + 10;
-          if (dist > stopDist) {
-            const step = DEMON_MOVE_SPEED * dt;
-            d.x += (dx / dist) * step;
-            d.y += (dy / dist) * step;
+          // Dynamic combat spacing: close in when ready, flank-strafe slightly during cooldown
+          const desiredDist = d.atkCd > 0.25 ? monster.radius + d.radius + 30 : monster.radius + d.radius + 14;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          let mx = 0;
+          let my = 0;
+          if (dist > desiredDist + 4) {
+            mx += nx * DEMON_MOVE_SPEED;
+            my += ny * DEMON_MOVE_SPEED;
+          } else if (dist < desiredDist - 10) {
+            mx -= nx * DEMON_MOVE_SPEED * 0.48;
+            my -= ny * DEMON_MOVE_SPEED * 0.48;
+          }
+          if (d.atkCd > 0.15) {
+            // Subtle tactical circling around prey
+            mx += -ny * d.strafeSign * DEMON_MOVE_SPEED * 0.44;
+            my += nx * d.strafeSign * DEMON_MOVE_SPEED * 0.44;
+          }
+          if (mx !== 0 || my !== 0) {
+            const mMag = Math.hypot(mx, my);
+            const capped = Math.min(DEMON_MOVE_SPEED, mMag);
+            d.x += (mx / mMag) * capped * dt;
+            d.y += (my / mMag) * capped * dt;
             this.clampDemonToHell(d);
           }
 
-          const meleeRange = monster.radius + d.radius + 22;
-          if (dist <= meleeRange && d.atkCd <= 0) {
-            const baseDmg = monster.maxHp * HELL_DEMON_COUNTER_DMG_PCT;
-            const dmgMult = hasInfernalFeast ? INFERNAL_FEAST_DEMON_DMG_MULT : 1;
-            const counterDmg = Math.max(1, Math.round(baseDmg * dmgMult));
-
-            monster.hp = Math.max(0, monster.hp - counterDmg);
-            monster.hitT = Math.max(monster.hitT, 0.14);
-            this.markMonsterCombat();
-
-            d.atkCd = counterCd;
-            d.lungeX = (dx / dist) * 12;
-            d.lungeY = (dy / dist) * 12;
-
-            callbacks.spawnParticles(monster.x, monster.y - 6, '#fb923c', 4, 72);
-            callbacks.spawnFloat(monster.x, monster.y - 26, `-${counterDmg}`, '#f97316');
-            callbacks.onDemonCounterHit?.(monster.x, monster.y, counterDmg);
+          // Initiate readable sword Wind-Up Telegraph when in weapon reach!
+          const triggerRange = d.atkType === 'thrust' ? 68 : 54;
+          if (dist <= triggerRange && d.atkCd <= 0) {
+            d.atkPhase = 'windup';
+            d.atkWindupDur = d.atkType === 'thrust' ? DEMON_THRUST_WINDUP : DEMON_CLEAVE_WINDUP;
+            d.atkPhaseT = d.atkWindupDur;
+            d.atkHeading = targetAng;
+            d.aimAngle = targetAng;
+            d.perfectDodgedThisSwing = false;
+            callbacks.playSound('swordWindup', 0.85);
           }
           continue;
         }
@@ -601,6 +856,7 @@ export class HellZoneSystem {
         d.x += (pdx / pDist) * pStep;
         d.y += (pdy / pDist) * pStep;
         if (Math.abs(pdx) > 0.5) d.facing = pdx >= 0 ? 1 : -1;
+        d.aimAngle = Math.atan2(pdy, pdx);
         this.clampDemonToHell(d);
       }
     }
@@ -816,7 +1072,7 @@ export class HellZoneSystem {
       ctx.fillText('CRYSTAL', c.x, cy - halo - 3);
     }
 
-    // 2. Hell Demons & respawn runes
+    // 2. Hell Demons: ground sword telegraphs + procedural top-down horned swordsmen
     for (let i = 0; i < this._demons.length; i++) {
       const d = this._demons[i];
       if (!d.alive) {
@@ -827,11 +1083,11 @@ export class HellZoneSystem {
         ctx.strokeStyle = '#7f1d1d';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(d.homeX, d.homeY, 12, 0, 6.283185);
+        ctx.arc(d.homeX, d.homeY, 12, 0, TWO_PI);
         ctx.stroke();
         ctx.strokeStyle = '#f97316';
         ctx.beginPath();
-        ctx.arc(d.homeX, d.homeY, 12, -1.5708, -1.5708 + progress * 6.283185);
+        ctx.arc(d.homeX, d.homeY, 12, -1.5708, -1.5708 + progress * TWO_PI);
         ctx.stroke();
         continue;
       }
@@ -839,58 +1095,263 @@ export class HellZoneSystem {
       const dx = d.x + d.lungeX;
       const dy = d.y + d.lungeY;
       const r = d.radius;
-      if (dx + r + 16 < f.minX || dx - r - 16 > f.maxX || dy + r + 16 < f.minY || dy - r - 16 > f.maxY) {
+      if (dx + 86 < f.minX || dx - 86 > f.maxX || dy + 86 < f.minY || dy - 86 > f.maxY) {
         continue;
       }
 
-      if (d.aggro) {
-        ctx.strokeStyle = '#f97316';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(dx, dy, r + 4 + pulse * 3, 0, 6.283185);
-        ctx.stroke();
+      // 2a. Unmistakable Ground Danger Telegraph during Wind-Up (Cleave Cone or Thrust Lane)
+      if (d.atkPhase === 'windup') {
+        const wDur = Math.max(0.05, d.atkWindupDur);
+        const fill = Math.max(0, Math.min(1, 1 - d.atkPhaseT / wDur));
+        const imminent = fill >= 0.72;
+        const flash = imminent ? 0.6 + 0.4 * Math.sin(time * 42) : 0;
+
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        ctx.rotate(d.atkHeading);
+
+        if (d.atkType === 'cleave') {
+          // Outer danger arc boundary
+          ctx.fillStyle = imminent ? 'rgba(239, 68, 68, 0.16)' : 'rgba(249, 115, 22, 0.11)';
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, DEMON_CLEAVE_RADIUS, -DEMON_CLEAVE_HALF_ARC, DEMON_CLEAVE_HALF_ARC);
+          ctx.closePath();
+          ctx.fill();
+
+          // Progressive inner fill wave expanding outward to 100% right at impact
+          ctx.fillStyle = imminent
+            ? 'rgba(254, 240, 138, 0.36)'
+            : 'rgba(249, 115, 22, 0.28)';
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(
+            0,
+            0,
+            10 + (DEMON_CLEAVE_RADIUS - 10) * fill,
+            -DEMON_CLEAVE_HALF_ARC,
+            DEMON_CLEAVE_HALF_ARC,
+          );
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = imminent && flash > 0.65 ? '#fef08a' : '#fb923c';
+          ctx.lineWidth = imminent ? 2.2 : 1.5;
+          ctx.setLineDash(imminent ? DASH_EMPTY : DASH_TELEGRAPH);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, DEMON_CLEAVE_RADIUS, -DEMON_CLEAVE_HALF_ARC, DEMON_CLEAVE_HALF_ARC);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.setLineDash(DASH_EMPTY);
+        } else {
+          // Piercing Thrust danger lane
+          const hw = DEMON_THRUST_HALF_W;
+          const len = DEMON_THRUST_LENGTH;
+          ctx.fillStyle = imminent ? 'rgba(239, 68, 68, 0.18)' : 'rgba(249, 115, 22, 0.12)';
+          ctx.fillRect(0, -hw, len, hw * 2);
+
+          // Progressive forward thrust fill bar
+          ctx.fillStyle = imminent
+            ? 'rgba(254, 240, 138, 0.4)'
+            : 'rgba(251, 146, 60, 0.3)';
+          ctx.fillRect(0, -hw + 2, len * fill, (hw - 2) * 2);
+
+          // Arrowhead indicator at tip of thrust corridor
+          ctx.strokeStyle = imminent && flash > 0.65 ? '#ffffff' : '#f97316';
+          ctx.lineWidth = imminent ? 2.2 : 1.5;
+          ctx.strokeRect(0, -hw, len, hw * 2);
+          ctx.beginPath();
+          ctx.moveTo(len - 10, -hw * 0.65);
+          ctx.lineTo(len + 4, 0);
+          ctx.lineTo(len - 10, hw * 0.65);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
-      // Horned geometric Hell Demon silhouette
-      ctx.fillStyle = d.hitT > 0 ? '#ffffff' : '#991b1b';
-      ctx.strokeStyle = '#fb923c';
-      ctx.lineWidth = 1.6;
+      // 2b. Procedural Top-Down Horned Hell Swordsman (rotated along aimAngle)
+      const isHit = d.hitT > 0;
+      const isWindup = d.atkPhase === 'windup';
+      const isStrike = d.atkPhase === 'strike';
+      const wProg = isWindup ? Math.max(0, Math.min(1, 1 - d.atkPhaseT / Math.max(0.05, d.atkWindupDur))) : 0;
+      const walkBob = Math.sin(d.patrolPhase * 7.5) * 1.4;
+
+      ctx.save();
+      ctx.translate(dx, dy);
+      ctx.rotate(d.aimAngle);
+
+      // Subtle aggro magma ring
+      if (d.aggro) {
+        ctx.strokeStyle = isWindup ? '#fde047' : '#f97316';
+        ctx.lineWidth = isWindup ? 2.0 : 1.3;
+        ctx.globalAlpha = isWindup ? 0.85 : 0.45 + pulse * 0.25;
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 4 + pulse * 2.5, 0, TWO_PI);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Contact shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
       ctx.beginPath();
-      ctx.moveTo(dx, dy - r);
-      ctx.lineTo(dx + r * 0.95, dy - r * 0.25);
-      ctx.lineTo(dx + r * 0.65, dy + r * 0.9);
-      ctx.lineTo(dx - r * 0.65, dy + r * 0.9);
-      ctx.lineTo(dx - r * 0.95, dy - r * 0.25);
+      ctx.ellipse(-1, 3, r + 2, r * 0.82, 0, 0, TWO_PI);
+      ctx.fill();
+
+      // Broad spiked obsidian/crimson demon shoulders
+      const bodyShiftX = isWindup ? -4 * wProg : isStrike ? 4 : 0;
+      ctx.fillStyle = isHit ? '#ffffff' : '#7f1d1d';
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(bodyShiftX - 1, walkBob * 0.25, r * 0.78, r * 1.08, 0, 0, TWO_PI);
+      ctx.fill();
+      ctx.stroke();
+
+      // Jagged shoulder pauldrons
+      ctx.fillStyle = isHit ? '#fecaca' : '#290b0e';
+      ctx.beginPath();
+      ctx.moveTo(bodyShiftX - 4, -r * 0.82);
+      ctx.lineTo(bodyShiftX - 11, -r * 1.25);
+      ctx.lineTo(bodyShiftX + 4, -r * 0.95);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(bodyShiftX - 4, r * 0.82);
+      ctx.lineTo(bodyShiftX - 11, r * 1.25);
+      ctx.lineTo(bodyShiftX + 4, r * 0.95);
+      ctx.closePath();
+      ctx.fill();
+
+      // Weapon Arm + Menacing Infernal Greatsword (animated per windup / strike / idle!)
+      let swordAng = 0.36;
+      let swordPivotX = bodyShiftX + 6;
+      let swordPivotY = r * 0.72;
+      if (isWindup) {
+        if (d.atkType === 'cleave') {
+          // Pull sword dramatically back over right shoulder
+          swordAng = 0.45 + wProg * 1.48;
+          swordPivotX = bodyShiftX + 2 - wProg * 5;
+          swordPivotY = r * 0.82 + wProg * 3;
+        } else {
+          // Draw blade straight back along hip for piercing thrust
+          swordAng = 0.05;
+          swordPivotX = bodyShiftX - 2 - wProg * 10;
+          swordPivotY = r * 0.56;
+        }
+      } else if (isStrike) {
+        if (d.atkType === 'cleave') {
+          // Swept all the way across front arc!
+          swordAng = -1.42;
+          swordPivotX = bodyShiftX + 10;
+          swordPivotY = -r * 0.42;
+        } else {
+          // Full forward lunge thrust!
+          swordAng = 0;
+          swordPivotX = bodyShiftX + 16;
+          swordPivotY = r * 0.16;
+        }
+      } else {
+        swordAng = 0.38 + Math.sin(d.patrolPhase * 3.8) * 0.09;
+      }
+
+      ctx.save();
+      ctx.translate(swordPivotX, swordPivotY);
+      ctx.rotate(swordAng);
+
+      // Fiery blade aura glow when winding up or striking
+      if (isWindup || isStrike || d.swordTrailT > 0) {
+        ctx.fillStyle = isWindup && wProg > 0.72 ? 'rgba(254, 240, 138, 0.52)' : 'rgba(249, 115, 22, 0.38)';
+        ctx.beginPath();
+        ctx.moveTo(4, -5.5);
+        ctx.lineTo(31, -2.5);
+        ctx.lineTo(37, 0);
+        ctx.lineTo(31, 2.5);
+        ctx.lineTo(4, 5.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Grip pommel & demonic crossguard
+      ctx.fillStyle = '#1f2937';
+      ctx.fillRect(-7, -1.6, 8, 3.2);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(0, -6.5, 3.4, 13);
+
+      // Tapered obsidian greatsword blade
+      ctx.fillStyle = isHit ? '#ffffff' : '#334155';
+      ctx.strokeStyle = isWindup && wProg > 0.72 ? '#fef08a' : '#fb923c';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(3, -3.4);
+      ctx.lineTo(27, -2.1);
+      ctx.lineTo(35, 0);
+      ctx.lineTo(27, 2.1);
+      ctx.lineTo(3, 3.4);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Twin geometric horns
-      ctx.fillStyle = d.hitT > 0 ? '#fecaca' : '#f97316';
+      // Molten glowing fuller vein down the center of the blade
+      ctx.strokeStyle = isWindup && wProg > 0.7 ? '#ffffff' : '#fde047';
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.moveTo(dx - 8, dy - r + 2);
-      ctx.lineTo(dx - 13, dy - r - 7);
-      ctx.lineTo(dx - 3, dy - r + 1);
+      ctx.moveTo(5, 0);
+      ctx.lineTo(29, 0);
+      ctx.stroke();
+
+      // Gripping armored gauntlet
+      ctx.fillStyle = isHit ? '#ffffff' : '#991b1b';
+      ctx.beginPath();
+      ctx.arc(-2, 0, 3.5, 0, TWO_PI);
+      ctx.fill();
+      ctx.restore();
+
+      // Off-hand claw/guard arm
+      ctx.fillStyle = isHit ? '#ffffff' : '#991b1b';
+      ctx.beginPath();
+      ctx.arc(bodyShiftX + 7, -r * 0.65, 3.4, 0, TWO_PI);
+      ctx.fill();
+
+      // Horned Demon Cranium
+      ctx.fillStyle = isHit ? '#ffffff' : '#450a0a';
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(bodyShiftX + 3, 0, r * 0.56, 0, TWO_PI);
+      ctx.fill();
+      ctx.stroke();
+
+      // Curved twin horns sweeping forward-outward
+      ctx.fillStyle = isHit ? '#fecaca' : '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(bodyShiftX + 1, -r * 0.42);
+      ctx.lineTo(bodyShiftX + 10, -r * 0.92);
+      ctx.lineTo(bodyShiftX + 6, -r * 0.28);
       ctx.closePath();
       ctx.fill();
       ctx.beginPath();
-      ctx.moveTo(dx + 8, dy - r + 2);
-      ctx.lineTo(dx + 13, dy - r - 7);
-      ctx.lineTo(dx + 3, dy - r + 1);
+      ctx.moveTo(bodyShiftX + 1, r * 0.42);
+      ctx.lineTo(bodyShiftX + 10, r * 0.92);
+      ctx.lineTo(bodyShiftX + 6, r * 0.28);
       ctx.closePath();
       ctx.fill();
 
-      // Glowing yellow eyes
-      ctx.fillStyle = '#fde047';
-      ctx.fillRect(dx - 5, dy - 3, 3, 3);
-      ctx.fillRect(dx + 2, dy - 3, 3, 3);
+      // Blazing yellow eyes (flare bright white right before sword impact!)
+      ctx.fillStyle = isWindup && wProg > 0.7 ? '#ffffff' : '#fde047';
+      ctx.beginPath();
+      ctx.arc(bodyShiftX + 7, -3.2, 1.9, 0, TWO_PI);
+      ctx.arc(bodyShiftX + 7, 3.2, 1.9, 0, TWO_PI);
+      ctx.fill();
 
-      // Demon HP bar
+      ctx.restore();
+
+      // Crisp HP bar above Demon
       const ratio = Math.max(0, Math.min(1, d.hp / Math.max(1, d.maxHp)));
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(dx - 13, dy - r - 12, 26, 3);
+      ctx.fillRect(dx - 15, dy - r - 14, 30, 3.5);
       ctx.fillStyle = '#f97316';
-      ctx.fillRect(dx - 13, dy - r - 12, 26 * ratio, 3);
+      ctx.fillRect(dx - 15, dy - r - 14, 30 * ratio, 3.5);
     }
 
     // 3. Monster Hell-Zone passive regen ring

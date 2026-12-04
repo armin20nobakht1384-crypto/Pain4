@@ -356,6 +356,9 @@ export class GameRuntime {
           if (e.code === 'Space') {
             e.preventDefault();
             this.dispatchPlayer({ type: 'attack' });
+          } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyQ') {
+            e.preventDefault();
+            this.dispatchPlayer({ type: 'dodge' });
           } else if (e.code === 'Digit1') {
             this.dispatchPlayer({ type: 'useSkill', skill: 'roar' });
           } else if (e.code === 'Digit2') {
@@ -367,7 +370,10 @@ export class GameRuntime {
           this.toggleScoutMode();
         } else if (e.code === 'KeyR') {
           this.dispatchPlayer({ type: 'emergencyRepair' });
-        } else if (e.code === 'KeyF' || e.code === 'Space') {
+        } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Space') {
+          e.preventDefault();
+          this.dispatchPlayer({ type: 'dodge' });
+        } else if (e.code === 'KeyF') {
           e.preventDefault();
           this.dispatchPlayer({ type: 'fireShotgun' });
         }

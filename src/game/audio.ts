@@ -169,6 +169,36 @@ export class AudioSynth implements AudioPort {
         case 'lose':
           this.playDefeatChord(t);
           break;
+        case 'clawWindup':
+          this.playClawWindup(t, clampedIntensity);
+          break;
+        case 'turretLock':
+          this.playTurretLockChirp(t, clampedIntensity);
+          break;
+        case 'doorGroan':
+          this.playDoorStressGroan(t, clampedIntensity);
+          break;
+        case 'panicGasp':
+          this.playPanicGasp(t, clampedIntensity);
+          break;
+        case 'dodgeWhoosh':
+          this.playDodgeWhoosh(t, clampedIntensity);
+          break;
+        case 'perfectDodge':
+          this.playPerfectDodgeChime(t, clampedIntensity);
+          break;
+        case 'swordWindup':
+          this.playSwordWindup(t, clampedIntensity);
+          break;
+        case 'swordSlash':
+          this.playSwordSlash(t, clampedIntensity);
+          break;
+        case 'clubWindup':
+          this.playClubWindup(t, clampedIntensity);
+          break;
+        case 'clubBonk':
+          this.playClubBonk(t, clampedIntensity);
+          break;
       }
     } catch {
       // Ignore transient Web Audio scheduling errors on restricted mobile contexts
@@ -772,6 +802,252 @@ export class AudioSynth implements AudioPort {
       osc.start(t);
       osc.stop(t + 1.3);
     }
+  }
+
+  private playClawWindup(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(1.0, intensity);
+    // Low guttural coil inhale + sharp metallic claw scrape
+    const osc = this.ctx.createOscillator();
+    const lp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(64, t);
+    osc.frequency.exponentialRampToValueAtTime(118, t + 0.12);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(240, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.11 * v, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.15);
+
+    this.playFilteredNoise(t + 0.02, 0.11, 0.085 * v, 'bandpass', 1650, 3.2);
+  }
+
+  private playTurretLockChirp(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(0.85, intensity);
+    const osc = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, t);
+    osc.frequency.exponentialRampToValueAtTime(1440, t + 0.095);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1250, t);
+    bp.Q.setValueAtTime(3.0, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.08 * v, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.12);
+  }
+
+  private playDoorStressGroan(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(1.0, intensity);
+    const osc = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(165, t);
+    osc.frequency.linearRampToValueAtTime(128, t + 0.16);
+    osc.frequency.linearRampToValueAtTime(142, t + 0.32);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(360, t);
+    bp.Q.setValueAtTime(6.0, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.13 * v, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.36);
+  }
+
+  private playPanicGasp(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(0.85, intensity);
+    const jitter = 0.92 + Math.random() * 0.16;
+    this.playFilteredNoise(t, 0.11, 0.09 * v, 'bandpass', 1120 * jitter, 2.8);
+  }
+
+  private playDodgeWhoosh(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(1.0, intensity);
+    const jitter = 0.94 + Math.random() * 0.12;
+
+    // Snappy air-slice sweep
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340 * jitter, t);
+    osc.frequency.exponentialRampToValueAtTime(115, t + 0.14);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.14 * v, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.16);
+
+    this.playFilteredNoise(t, 0.16, 0.19 * v, 'bandpass', 1350 * jitter, 1.5);
+  }
+
+  private playPerfectDodgeChime(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(1.1, intensity);
+
+    // Deep time-dilation sub drop
+    const sub = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(135, t);
+    sub.frequency.exponentialRampToValueAtTime(42, t + 0.28);
+    subG.gain.setValueAtTime(0.001, t);
+    subG.gain.linearRampToValueAtTime(0.28 * v, t + 0.015);
+    subG.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    sub.connect(subG);
+    subG.connect(this.masterGain);
+    sub.start(t);
+    sub.stop(t + 0.32);
+
+    // Crisp crystalline dual-harmonic bell (A5 -> E6 -> A6 shimmer)
+    const notes = [880, 1318.5, 1760];
+    for (let i = 0; i < notes.length; i++) {
+      const st = t + i * 0.032;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(notes[i], st);
+      osc.frequency.exponentialRampToValueAtTime(notes[i] * 1.015, st + 0.36);
+      g.gain.setValueAtTime(0.001, st);
+      g.gain.linearRampToValueAtTime((0.14 - i * 0.025) * v, st + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0008, st + 0.42);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(st);
+      osc.stop(st + 0.44);
+    }
+
+    this.playFilteredNoise(t, 0.18, 0.11 * v, 'highpass', 2600, 1.2);
+  }
+
+  private playSwordWindup(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(1.0, intensity);
+    const jitter = 0.95 + Math.random() * 0.1;
+
+    // Metallic blade draw ring rising in tension
+    const ring = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    ring.type = 'sawtooth';
+    ring.frequency.setValueAtTime(620 * jitter, t);
+    ring.frequency.exponentialRampToValueAtTime(1480 * jitter, t + 0.24);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1280 * jitter, t);
+    bp.Q.setValueAtTime(7.5, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.095 * v, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+    ring.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    ring.start(t);
+    ring.stop(t + 0.28);
+
+    this.playFilteredNoise(t + 0.02, 0.2, 0.075 * v, 'highpass', 2400, 1.4);
+  }
+
+  private playSwordSlash(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(1.1, intensity);
+    const jitter = 0.92 + Math.random() * 0.16;
+
+    // Sharp steel air-cleave + molten edge hiss
+    const cleave = this.ctx.createOscillator();
+    const hp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    cleave.type = 'sawtooth';
+    cleave.frequency.setValueAtTime(920 * jitter, t);
+    cleave.frequency.exponentialRampToValueAtTime(160 * jitter, t + 0.16);
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(1550 * jitter, t);
+    hp.Q.setValueAtTime(2.6, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.18 * v, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    cleave.connect(hp);
+    hp.connect(g);
+    g.connect(this.masterGain);
+    cleave.start(t);
+    cleave.stop(t + 0.2);
+
+    // Fiery whoosh body
+    this.playFilteredNoise(t, 0.18, 0.22 * v, 'bandpass', 1800 * jitter, 1.6);
+    this.playFilteredNoise(t + 0.02, 0.12, 0.14 * v, 'lowpass', 480, 1.0);
+  }
+
+  private playClubWindup(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(0.95, intensity);
+    const jitter = 0.9 + Math.random() * 0.2;
+
+    // Raspy low zombie heave grunt
+    const osc = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(98 * jitter, t);
+    osc.frequency.linearRampToValueAtTime(132 * jitter, t + 0.18);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(320 * jitter, t);
+    bp.Q.setValueAtTime(3.2, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.11 * v, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.24);
+  }
+
+  private playClubBonk(t: number, intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const v = Math.min(1.1, intensity);
+    const jitter = 0.92 + Math.random() * 0.16;
+
+    // Heavy hollow wooden bat knock + low impact thud
+    const wood = this.ctx.createOscillator();
+    const bp = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    wood.type = 'triangle';
+    wood.frequency.setValueAtTime(240 * jitter, t);
+    wood.frequency.exponentialRampToValueAtTime(76 * jitter, t + 0.14);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420 * jitter, t);
+    bp.Q.setValueAtTime(3.5, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.32 * v, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    wood.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    wood.start(t);
+    wood.stop(t + 0.18);
+
+    // Crisp wood splinter crack
+    this.playFilteredNoise(t, 0.11, 0.2 * v, 'bandpass', 920 * jitter, 2.0);
   }
 
   private playFilteredNoise(

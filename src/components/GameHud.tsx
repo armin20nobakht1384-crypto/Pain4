@@ -272,14 +272,7 @@ const NIGHT_EVENT_ACTIVE_LABEL: Record<NightEventId, { title: string; style: str
   },
 };
 
-function formatClock(totalSeconds: number): string {
-  const safe = Math.max(0, totalSeconds);
-  const mins = Math.floor(safe / 60);
-  const secs = Math.floor(safe % 60)
-    .toString()
-    .padStart(2, '0');
-  return `0${mins}:${secs}`;
-}
+
 
 export function GameHud({
   hud,
@@ -441,6 +434,10 @@ export function GameHud({
     surv && surv.roomId !== null && (surv.isHunting || surv.inWoods || hud.phase === 'DAY'),
   );
 
+  const showBanner = Boolean(
+    banner && !(hud.phase === 'PREP' && banner.tone === 'prep'),
+  );
+
   return (
     <div
       data-testid="game-hud"
@@ -450,41 +447,57 @@ export function GameHud({
           : ''
       }`}
     >
-      {/* TOP CLUSTER + NON-OVERLAPPING NOTIFICATION STACK */}
+      {/* CONSOLIDATED SINGLE TOP BAR + NON-OVERLAPPING ALERT/MINIMAP ROW */}
       <div className="flex flex-col gap-1.5">
-        {/* Top Row: Phase, Match Clock, Cash, Audio & Pause */}
-        <div className="flex items-center justify-between gap-1.5">
+        {/* ONE Compact Top Bar: [Phase/Timer] | [Monster HP Bar] | [Alive Count] | [Audio/Pause] */}
+        <div
+          data-testid="consolidated-top-bar"
+          className="pointer-events-auto flex items-center gap-1.5 px-2 py-1 rounded-xl bg-[#090d16]/94 border border-white/14 shadow-[0_6px_18px_rgba(0,0,0,0.65)]"
+        >
+          {/* Phase / Timer */}
           <div
-            className={`pointer-events-auto flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#090d16]/92 border text-[11px] font-extrabold font-mono-num whitespace-nowrap shrink-0 ${phaseStyle}`}
+            className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-black font-mono-num tabular-nums whitespace-nowrap shrink-0 ${phaseStyle}`}
           >
             <span>{phaseLabel}</span>
             <span>{hud.phaseTimer}s</span>
           </div>
 
-          <div className="pointer-events-auto px-2.5 py-1 rounded-lg bg-[#090d16]/92 border border-white/14 text-[11px] font-extrabold font-mono-num text-slate-100 whitespace-nowrap shrink-0">
-            {formatClock(hud.matchTimer)}
+          <span className="w-px h-4 bg-white/12 shrink-0" aria-hidden="true" />
+
+          {/* Compact Monster HP Bar */}
+          <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+            <div className="flex items-center justify-between gap-1 leading-none">
+              <span className="text-[8.5px] font-black tracking-wider text-rose-300 uppercase whitespace-nowrap">
+                LV.{hud.monsterLv}
+              </span>
+              <span className="text-[8.5px] font-bold font-mono-num tabular-nums text-rose-200/90 whitespace-nowrap">
+                {hud.monsterHp}/{hud.monsterMaxHp}
+              </span>
+            </div>
+            <div className="w-full h-1.5 bg-white/12 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-rose-500 transition-[width] duration-100"
+                style={{ width: `${bossHpPct}%` }}
+              />
+            </div>
           </div>
 
-          {hud.playerRole === 'survivor' && surv && (
-            <div className="flex items-center gap-1 shrink-0">
-              <div
-                data-testid="hud-cash"
-                className="pointer-events-auto flex items-baseline gap-1 px-2 py-1 rounded-lg bg-[#090d16]/92 border border-emerald-500/35 text-[11.5px] font-extrabold font-mono-num text-emerald-400 whitespace-nowrap shrink-0"
-              >
-                <span>${surv.cash}</span>
-                <span className="text-[9.5px] text-emerald-300/90">+{surv.incomeRate}/s</span>
-              </div>
-              <div
-                data-testid="hud-emeralds"
-                title="Cursed Emeralds (Found deep in the Cursed Woods)"
-                className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-lg bg-[#071814]/92 border border-emerald-400/55 text-[11px] font-extrabold font-mono-num text-emerald-300 whitespace-nowrap shrink-0"
-              >
-                <span className="text-[11px] leading-none" aria-hidden="true">💎</span>
-                <span>{surv.emeralds}</span>
-              </div>
-            </div>
-          )}
+          <span className="w-px h-4 bg-white/12 shrink-0" aria-hidden="true" />
 
+          {/* Alive Survivors Count */}
+          <div
+            title="Alive Survivors"
+            className="flex items-center gap-1 text-[10px] font-extrabold font-mono-num tabular-nums text-slate-200 whitespace-nowrap shrink-0"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+            <span>
+              {hud.aliveSurvivors}/{hud.totalSurvivors}
+            </span>
+          </div>
+
+          <span className="w-px h-4 bg-white/12 shrink-0" aria-hidden="true" />
+
+          {/* Audio & Pause Controls */}
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
@@ -495,9 +508,9 @@ export function GameHud({
                 onToggleMute();
                 e.currentTarget.blur();
               }}
-              className="pointer-events-auto w-8 h-8 rounded-lg bg-[#090d16]/92 border border-white/14 text-slate-200 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+              className="w-7 h-7 rounded-lg bg-white/6 hover:bg-white/12 border border-white/12 text-slate-200 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
             >
-              {muted ? <SoundOffIcon className="w-4 h-4" /> : <SoundOnIcon className="w-4 h-4" />}
+              {muted ? <SoundOffIcon className="w-3.5 h-3.5" /> : <SoundOnIcon className="w-3.5 h-3.5" />}
             </button>
             <button
               type="button"
@@ -508,42 +521,43 @@ export function GameHud({
                 onTogglePause();
                 e.currentTarget.blur();
               }}
-              className="pointer-events-auto w-8 h-8 rounded-lg bg-[#090d16]/92 border border-white/14 text-slate-200 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+              className="w-7 h-7 rounded-lg bg-white/6 hover:bg-white/12 border border-white/12 text-slate-200 hover:text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
             >
-              <PauseIcon className="w-3.5 h-3.5" />
+              <PauseIcon className="w-3 h-3" />
             </button>
           </div>
         </div>
 
-        {/* Boss HP Bar Row */}
-        <div className="flex items-center gap-2 px-2 py-1 rounded-lg bg-[#090d16]/92 border border-rose-500/35">
-          <span className="text-[9.5px] font-extrabold tracking-wider bg-rose-700 text-white px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
-            MONSTER LV.{hud.monsterLv}
-          </span>
-          <div className="flex-1 h-2 bg-white/10 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-rose-500 transition-[width] duration-100"
-              style={{ width: `${bossHpPct}%` }}
-            />
-          </div>
-          <span className="text-[10px] font-bold font-mono-num text-rose-300 min-w-[54px] text-right whitespace-nowrap shrink-0">
-            {hud.monsterHp}/{hud.monsterMaxHp}
-          </span>
-          <span className="text-[9.5px] font-bold font-mono-num text-slate-400 border-l border-white/12 pl-1.5 whitespace-nowrap shrink-0">
-            {hud.aliveSurvivors}/{hud.totalSurvivors}
-          </span>
-        </div>
-
         {/*
           DEDICATED NOTIFICATION STACK + TOP-RIGHT MINIMAP ROW
-          Normal flex flow guarantees Scout banner and Event Toast can NEVER overlap each other or the Boss bar!
+          Normal flex flow guarantees alerts and Minimap have clean breathing room with zero overlap.
         */}
         <div className="flex items-start justify-between gap-2 pt-0.5">
-          {/* Left/Center Stacked Alerts (never collides with Minimap on right) */}
+          {/* Left/Center Stacked Alerts & Survivor Economy Chips */}
           <div
             data-testid="notification-stack"
             className="flex-1 min-w-0 flex flex-col items-start gap-1.5"
           >
+            {hud.playerRole === 'survivor' && surv && (
+              <div className="flex items-center gap-1 shrink-0">
+                <div
+                  data-testid="hud-cash"
+                  className="pointer-events-auto flex items-baseline gap-1 px-2 py-0.5 rounded-lg bg-[#090d16]/92 border border-emerald-500/35 text-[11px] font-extrabold font-mono-num text-emerald-400 whitespace-nowrap shrink-0"
+                >
+                  <span>${surv.cash}</span>
+                  <span className="text-[9px] text-emerald-300/90">+{surv.incomeRate}/s</span>
+                </div>
+                <div
+                  data-testid="hud-emeralds"
+                  title="Cursed Emeralds (Found deep in the Cursed Woods)"
+                  className="pointer-events-auto flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#071814]/92 border border-emerald-400/55 text-[11px] font-extrabold font-mono-num text-emerald-300 whitespace-nowrap shrink-0"
+                >
+                  <span className="text-[10.5px] leading-none" aria-hidden="true">💎</span>
+                  <span>{surv.emeralds}</span>
+                </div>
+              </div>
+            )}
+
             {scoutActive && (
               <div
                 data-testid="scout-banner"
@@ -631,7 +645,7 @@ export function GameHud({
               </div>
             )}
 
-            {banner && (
+            {showBanner && banner && (
               <div
                 data-testid="banner-toast"
                 className={`rounded-lg px-2.5 py-1.5 text-[10.5px] font-extrabold tracking-wide shadow-[0_6px_18px_rgba(0,0,0,0.65)] border max-w-full leading-snug ${
@@ -671,8 +685,8 @@ export function GameHud({
             )}
           </div>
 
-          {/* Right Edge: Compact Tactical Minimap */}
-          <div className="shrink-0">
+          {/* Right Edge: Compact Tactical Minimap with clear breathing room */}
+          <div className="shrink-0 mt-0.5">
             <Minimap
               onAttachCanvas={onAttachMinimap}
               onJumpToNormalized={onJumpMinimap}
@@ -681,8 +695,8 @@ export function GameHud({
         </div>
       </div>
 
-      {/* RIGHT EDGE: EYE ICON (LOOK/BACK) + FLOATING SCOUT ZOOM CONTROLS */}
-      <div className="pointer-events-none absolute right-2.5 top-[47%] -translate-y-1/2 z-18 flex flex-col items-center gap-1.5">
+      {/* RIGHT EDGE: EYE ICON (LOOK/BACK) + FLOATING SCOUT ZOOM CONTROLS (zero overlap with Minimap or bottom dock) */}
+      <div className="pointer-events-none absolute right-2.5 top-[55%] -translate-y-1/2 z-18 flex flex-col items-center gap-1.5">
         <button
           type="button"
           tabIndex={-1}
@@ -693,14 +707,14 @@ export function GameHud({
           onPointerMove={handleEyeMove}
           onPointerUp={handleEyeEnd}
           onPointerCancel={handleEyeEnd}
-          className={`pointer-events-auto touch-none w-[54px] h-[54px] rounded-full flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors shadow-[0_6px_20px_rgba(0,0,0,0.72)] ${
+          className={`pointer-events-auto touch-none w-[46px] h-[46px] rounded-full flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors shadow-[0_6px_18px_rgba(0,0,0,0.72)] ${
             scoutActive
-              ? 'bg-[#2a1c06]/95 border-2 border-[#f5b942] text-amber-200 shadow-[0_0_20px_rgba(245,185,66,0.55)]'
+              ? 'bg-[#2a1c06]/95 border-2 border-[#f5b942] text-amber-200 shadow-[0_0_18px_rgba(245,185,66,0.55)]'
               : 'bg-[#101829]/95 border-2 border-slate-400/45 text-slate-200 hover:border-slate-300/70'
           }`}
         >
-          <EyeIcon className="w-5 h-5" />
-          <span className="text-[8px] font-black tracking-[0.12em] leading-none">
+          <EyeIcon className="w-4 h-4" />
+          <span className="text-[7.5px] font-black tracking-[0.1em] leading-none">
             {scoutActive ? 'BACK' : 'LOOK'}
           </span>
         </button>
@@ -708,7 +722,7 @@ export function GameHud({
         {scoutActive && (
           <div
             data-testid="scout-zoom-controls"
-            className="pointer-events-auto flex flex-col items-center gap-1.5"
+            className="pointer-events-auto flex flex-col items-center gap-1"
           >
             <button
               type="button"
@@ -719,7 +733,7 @@ export function GameHud({
                 onScoutZoomIn();
                 e.currentTarget.blur();
               }}
-              className="w-10 h-10 rounded-full bg-[#101829]/95 border border-amber-400/60 text-amber-100 hover:border-amber-300 text-lg font-black leading-none flex items-center justify-center cursor-pointer active:scale-92 transition-transform shadow-[0_4px_14px_rgba(0,0,0,0.7)]"
+              className="w-8 h-8 rounded-full bg-[#101829]/95 border border-amber-400/60 text-amber-100 hover:border-amber-300 text-base font-black leading-none flex items-center justify-center cursor-pointer active:scale-92 transition-transform shadow-[0_4px_14px_rgba(0,0,0,0.7)]"
             >
               +
             </button>
@@ -732,7 +746,7 @@ export function GameHud({
                 onScoutZoomOut();
                 e.currentTarget.blur();
               }}
-              className="w-10 h-10 rounded-full bg-[#101829]/95 border border-amber-400/60 text-amber-100 hover:border-amber-300 text-lg font-black leading-none flex items-center justify-center cursor-pointer active:scale-92 transition-transform shadow-[0_4px_14px_rgba(0,0,0,0.7)]"
+              className="w-8 h-8 rounded-full bg-[#101829]/95 border border-amber-400/60 text-amber-100 hover:border-amber-300 text-base font-black leading-none flex items-center justify-center cursor-pointer active:scale-92 transition-transform shadow-[0_4px_14px_rgba(0,0,0,0.7)]"
             >
               −
             </button>
@@ -745,7 +759,7 @@ export function GameHud({
                 onScoutFit();
                 e.currentTarget.blur();
               }}
-              className="w-10 h-10 rounded-full bg-[#2a1c06]/95 border border-[#f5b942] text-amber-200 hover:text-white text-[9.5px] font-black tracking-wider leading-none flex items-center justify-center cursor-pointer active:scale-92 transition-transform shadow-[0_4px_14px_rgba(0,0,0,0.7)]"
+              className="w-8 h-8 rounded-full bg-[#2a1c06]/95 border border-[#f5b942] text-amber-200 hover:text-white text-[8.5px] font-black tracking-wider leading-none flex items-center justify-center cursor-pointer active:scale-92 transition-transform shadow-[0_4px_14px_rgba(0,0,0,0.7)]"
             >
               FIT
             </button>
@@ -1593,42 +1607,129 @@ export function GameHud({
           </div>
         )}
 
-        {/* ACTIVE NIGHT DEFENSE: MANUAL SHOTGUN FIRE TRIGGER (thumb-friendly right-aligned above quick bar) */}
-        {hud.playerRole === 'survivor' && surv && showShotgunFire && (
-          <div className="pointer-events-none flex justify-end">
-            <button
-              type="button"
-              tabIndex={-1}
-              data-testid="shotgun-fire-btn"
-              disabled={!canFireShotgun}
-              onClick={(e) => {
-                onDispatch({ type: 'fireShotgun' });
-                e.currentTarget.blur();
-              }}
-              className={`pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-xl border-2 transition-transform shadow-[0_6px_18px_rgba(0,0,0,0.72)] ${
-                canFireShotgun && (surv.monsterNearDoor || surv.zombieInRange)
-                  ? 'bg-[#b91538] hover:bg-[#d61a43] border-amber-300 text-white cursor-pointer active:scale-95 shadow-[0_0_20px_rgba(245,158,11,0.55)]'
-                  : canFireShotgun
-                    ? 'bg-[#2a1708]/95 border-amber-400/75 text-amber-100 cursor-pointer active:scale-95'
-                    : 'bg-[#090d16]/90 border-white/12 text-slate-400 opacity-70 cursor-not-allowed'
-              }`}
-            >
-              <CrosshairIcon className="w-4 h-4 text-amber-300 shrink-0" />
-              <div className="flex flex-col items-start leading-tight">
-                <span className="text-[10.5px] font-black tracking-wider whitespace-nowrap">
-                  FIRE SHOTGUN
-                </span>
-                <span className="text-[9px] font-bold font-mono-num text-amber-200/90 whitespace-nowrap">
-                  {surv.shotgunCd > 0
-                    ? `RELOAD ${surv.shotgunCd.toFixed(1)}s`
-                    : surv.zombieInRange
-                      ? 'ZOMBIE IN RANGE!'
-                      : surv.monsterNearDoor
-                        ? 'IN RANGE!'
-                        : 'AUTO / TAP'}
-                </span>
-              </div>
-            </button>
+        {/* ACTIVE COMBAT ACTIONS: THUMB-FRIENDLY DODGE + SHOTGUN TRIGGER (right-aligned above quick bar) */}
+        {hud.playerRole === 'survivor' && surv && surv.alive && (
+          <div className="pointer-events-none flex items-end justify-end gap-2">
+            {showShotgunFire && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="shotgun-fire-btn"
+                disabled={!canFireShotgun}
+                onClick={(e) => {
+                  onDispatch({ type: 'fireShotgun' });
+                  e.currentTarget.blur();
+                }}
+                className={`pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-xl border-2 transition-transform shadow-[0_6px_18px_rgba(0,0,0,0.72)] ${
+                  canFireShotgun && surv.perfectBuffT > 0
+                    ? 'bg-[#0369a1] hover:bg-[#0284c7] border-sky-300 text-white cursor-pointer active:scale-95 shadow-[0_0_22px_rgba(56,189,248,0.72)]'
+                    : canFireShotgun && (surv.monsterNearDoor || surv.zombieInRange)
+                      ? 'bg-[#b91538] hover:bg-[#d61a43] border-amber-300 text-white cursor-pointer active:scale-95 shadow-[0_0_20px_rgba(245,158,11,0.55)]'
+                      : canFireShotgun
+                        ? 'bg-[#2a1708]/95 border-amber-400/75 text-amber-100 cursor-pointer active:scale-95'
+                        : 'bg-[#090d16]/90 border-white/12 text-slate-400 opacity-70 cursor-not-allowed'
+                }`}
+              >
+                <CrosshairIcon className="w-4 h-4 text-amber-300 shrink-0" />
+                <div className="flex flex-col items-start leading-tight">
+                  <span className="text-[10.5px] font-black tracking-wider whitespace-nowrap">
+                    {surv.perfectBuffT > 0 ? 'COUNTER SHOT' : 'FIRE SHOTGUN'}
+                  </span>
+                  <span className="text-[9px] font-bold font-mono-num text-amber-200/90 whitespace-nowrap">
+                    {surv.shotgunCd > 0
+                      ? `RELOAD ${surv.shotgunCd.toFixed(1)}s`
+                      : surv.perfectBuffT > 0
+                        ? '+65% CRIT READY!'
+                        : surv.zombieInRange
+                          ? 'ZOMBIE IN RANGE!'
+                          : surv.monsterNearDoor
+                            ? 'IN RANGE!'
+                            : 'AUTO / TAP'}
+                  </span>
+                </div>
+              </button>
+            )}
+
+            {/* Ergonomic Circular Timed Dodge Button (i-frames + Perfect Dodge counter trigger) */}
+            {(() => {
+              const cd = surv.dodgeCd ?? 0;
+              const maxCd = Math.max(0.1, surv.dodgeMaxCd || 1.8);
+              const ready = cd <= 0.02;
+              const pct = ready ? 1 : Math.max(0, 1 - cd / maxCd);
+              const circ = 2 * Math.PI * 22;
+              const threatPulse = ready && surv.incomingThreat;
+              const counterActive = surv.perfectBuffT > 0;
+              return (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="survivor-dodge-btn"
+                  aria-label="Dodge Dash"
+                  disabled={!ready}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (ready) onDispatch({ type: 'dodge' });
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.blur();
+                  }}
+                  className={`pointer-events-auto relative w-[54px] h-[54px] rounded-full border-2 flex flex-col items-center justify-center transition-transform shrink-0 shadow-[0_8px_20px_rgba(0,0,0,0.75)] ${
+                    threatPulse
+                      ? 'bg-[#0c4a6e] border-amber-300 text-white cursor-pointer active:scale-90 animate-pulse shadow-[0_0_24px_rgba(251,191,36,0.75)]'
+                      : counterActive && ready
+                        ? 'bg-[#075985] border-sky-300 text-white cursor-pointer active:scale-90 shadow-[0_0_20px_rgba(56,189,248,0.65)]'
+                        : ready
+                          ? 'bg-[#0b192c]/95 hover:bg-[#0e2642] border-sky-400/85 text-sky-100 cursor-pointer active:scale-90'
+                          : 'bg-[#090d16]/88 border-white/15 text-slate-400 opacity-75 cursor-not-allowed'
+                  }`}
+                >
+                  <svg
+                    viewBox="0 0 50 50"
+                    className="pointer-events-none absolute inset-0 w-full h-full -rotate-90"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx="25"
+                      cy="25"
+                      r="22"
+                      fill="none"
+                      stroke="rgba(255,255,255,0.12)"
+                      strokeWidth="3"
+                    />
+                    <circle
+                      cx="25"
+                      cy="25"
+                      r="22"
+                      fill="none"
+                      stroke={threatPulse ? '#fde047' : counterActive ? '#38bdf8' : '#38bdf8'}
+                      strokeWidth="3"
+                      strokeDasharray={circ}
+                      strokeDashoffset={circ * (1 - pct)}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className={`w-4 h-4 ${threatPulse ? 'text-amber-300' : 'text-sky-300'}`}
+                    aria-hidden="true"
+                  >
+                    <path d="M5 12h11" />
+                    <path d="M12 6l6 6-6 6" />
+                    <path d="M3 8h4" />
+                    <path d="M3 16h4" />
+                  </svg>
+                  <span className="text-[7.5px] font-black tracking-[0.08em] leading-none mt-0.5 font-mono-num">
+                    {ready ? (threatPulse ? 'DODGE!' : 'DODGE') : `${cd.toFixed(1)}s`}
+                  </span>
+                </button>
+              );
+            })()}
           </div>
         )}
 
