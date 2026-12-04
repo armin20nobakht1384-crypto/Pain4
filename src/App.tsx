@@ -28,7 +28,7 @@ import type {
   Room,
   RosterEntry,
 } from './game/types';
-import { KingOfNightBlackoutOverlay, MonsterMatchHUD } from './monster/MonsterMatchHUD';
+import { KingOfNightBlackoutOverlay } from './monster/MonsterMatchHUD';
 import { accountStorageService } from './services/accountStorage';
 
 type ScreenState = 'TITLE' | 'MATCHMAKING' | 'PLAYING' | 'PAUSED' | 'ENDED';
@@ -162,11 +162,10 @@ function placeOrUpgradeRoomBuilding(
 function getInitialQueryConfig(): { autostart: boolean; role: Role; startPhase?: 'PREP' | 'NIGHT' } {
   if (typeof window === 'undefined') return { autostart: false, role: 'survivor' };
   const params = new URLSearchParams(window.location.search);
-  const roleParam = params.get('role');
   const phaseParam = params.get('phase');
   return {
     autostart: params.get('autostart') === '1',
-    role: roleParam === 'monster' ? 'monster' : 'survivor',
+    role: 'survivor',
     startPhase: phaseParam === 'night' ? 'NIGHT' : undefined,
   };
 }
@@ -185,7 +184,6 @@ export default function App() {
   const bmStateRef = useRef<InMatchBlackMarketState>(INITIAL_BM_STATE);
 
   const [screen, setScreen] = useState<ScreenState>('TITLE');
-  const [selectedRole, setSelectedRole] = useState<Role>(initialQuery.current.role);
   const [muted, setMuted] = useState(false);
   const [scoutActive, setScoutActive] = useState(false);
   const [banner, setBanner] = useState<{ text: string; tone: BannerTone } | null>(null);
@@ -434,21 +432,13 @@ export default function App() {
     [clearMatchmakingTimers, startInstantMatch],
   );
 
-  const requestStartMatch = useCallback(
-    (role: Role) => {
-      if (role === 'survivor') {
-        const profile = accountStorageService.getProfile();
-        runtimeRef.current?.playClick();
-        setMenuEmeraldBalance(profile.emeralds);
-        setStakeAmount(0);
-        setStakeModalOpen(true);
-        return;
-      }
-      stakedEmeraldsRef.current = 0;
-      startMatchmaking(role);
-    },
-    [startMatchmaking],
-  );
+  const requestStartMatch = useCallback(() => {
+    const profile = accountStorageService.getProfile();
+    runtimeRef.current?.playClick();
+    setMenuEmeraldBalance(profile.emeralds);
+    setStakeAmount(0);
+    setStakeModalOpen(true);
+  }, []);
 
   const handleConfirmStakeAndStart = useCallback(() => {
     const profile = accountStorageService.getProfile();
@@ -492,7 +482,7 @@ export default function App() {
       }
       if (screen === 'TITLE' && (e.code === 'Enter' || e.code === 'Space')) {
         e.preventDefault();
-        requestStartMatch(selectedRole);
+        requestStartMatch();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -502,14 +492,8 @@ export default function App() {
     handleConfirmStakeAndStart,
     requestStartMatch,
     screen,
-    selectedRole,
     stakeModalOpen,
   ]);
-
-  const handleSelectRole = useCallback((role: Role) => {
-    runtimeRef.current?.playClick();
-    setSelectedRole(role);
-  }, []);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = runtimeRef.current?.toggleMute() ?? false;
@@ -863,13 +847,7 @@ export default function App() {
         className="block w-full h-full touch-none"
       />
 
-      {screen === 'TITLE' && (
-        <TitleScreen
-          selectedRole={selectedRole}
-          onSelectRole={handleSelectRole}
-          onPlay={() => requestStartMatch(selectedRole)}
-        />
-      )}
+      {screen === 'TITLE' && <TitleScreen onPlay={requestStartMatch} />}
 
       {screen === 'MATCHMAKING' && (
         <MatchmakingScreen
@@ -880,29 +858,19 @@ export default function App() {
       )}
 
       <MatchErrorBoundary onReturnToTitle={handleReturnToTitle}>
-        {screen === 'PLAYING' && hud && hud.playerRole === 'survivor' && runtimeRef.current && (
+        {screen === 'PLAYING' && hud && runtimeRef.current && (
           <KingOfNightBlackoutOverlay
-          engine={runtimeRef.current.engine}
-          renderer={runtimeRef.current.renderer}
-          playerRole={hud.playerRole}
-          mode={hud.mode}
-          hudPulse={hud.matchTimer}
-        />
-      )}
+            engine={runtimeRef.current.engine}
+            renderer={runtimeRef.current.renderer}
+            playerRole="survivor"
+            mode={hud.mode}
+            hudPulse={hud.matchTimer}
+          />
+        )}
 
       {(screen === 'PLAYING' || screen === 'PAUSED') && hud && (
         <GameHud
-          hud={
-            hud.playerRole === 'monster'
-              ? {
-                  ...hud,
-                  monster: null,
-                  monsterEvoOffer: runtimeRef.current?.engine.monsterSkillEngine.activeDraft
-                    ? { ...hud.monsterEvoOffer, resolved: true }
-                    : hud.monsterEvoOffer,
-                }
-              : hud
-          }
+          hud={hud}
           muted={muted}
           scoutActive={scoutActive}
           banner={banner}
@@ -925,19 +893,6 @@ export default function App() {
           onJumpMinimap={handleJumpMinimap}
         />
       )}
-
-      {(screen === 'PLAYING' || screen === 'PAUSED') &&
-        hud &&
-        hud.playerRole === 'monster' &&
-        runtimeRef.current && (
-          <MonsterMatchHUD
-            engine={runtimeRef.current.engine}
-            hud={hud}
-            onAttack={() => handleDispatch({ type: 'attack' })}
-            onDodge={() => handleDispatch({ type: 'dodge' })}
-            onSyncHud={() => runtimeRef.current?.emitHudNow()}
-          />
-        )}
 
       {screen === 'PLAYING' && hud && (
         <ContractModal
@@ -976,7 +931,7 @@ export default function App() {
           onResume={handleResume}
           onRestart={() => {
             stakedEmeraldsRef.current = 0;
-            startInstantMatch(selectedRole);
+            startInstantMatch('survivor');
           }}
           onTitle={handleReturnToTitle}
         />
@@ -986,9 +941,7 @@ export default function App() {
       {screen === 'ENDED' && endResult && (
         <EndScreen
           result={endResult}
-          selectedRole={selectedRole}
-          onSelectRole={handleSelectRole}
-          onReplay={() => requestStartMatch(selectedRole)}
+          onReplay={requestStartMatch}
           onTitle={handleReturnToTitle}
         />
       )}

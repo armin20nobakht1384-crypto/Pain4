@@ -291,7 +291,7 @@ export class MonsterRaceEngine {
         x: 0,
         y: 0,
         radius: 8,
-        speed: 148,
+        speed: 122,
         remainingSec: 0,
         targetSurvivorId: null,
         phase: i * 1.1,
@@ -320,7 +320,7 @@ export class MonsterRaceEngine {
       hp: 260,
       maxHp: 260,
       dmg: 22,
-      speed: 138,
+      speed: 114,
       atkCd: 0,
       remainingSec: 0,
       targetRoomId: null,
@@ -1573,10 +1573,12 @@ export class MonsterRaceEngine {
             callbacks.moveActorWithCollision(d, (dx / dist) * step, (dy / dist) * step);
             if (Math.abs(dx) > 1) d.facing = dx > 0 ? 1 : -1;
           }
-          const doorDist = Math.hypot(targetRoom.door.x - d.x, targetRoom.door.y - d.y);
+          const doorDx = Math.max(0, Math.abs(d.x - targetRoom.door.x) - 20);
+          const doorDy = Math.max(0, Math.abs(d.y - targetRoom.door.y) - 40);
+          const doorBoxDist = Math.hypot(doorDx, doorDy);
           const decoyAtkCd =
-            Number(MONSTER_RACES.doppelganger.abilities[2].params.decoyAtkCd) || 0.9;
-          if (doorDist <= 58 && d.atkCd <= 0) {
+            Number(MONSTER_RACES.doppelganger.abilities[2].params.decoyAtkCd) || 1.05;
+          if (doorBoxDist <= d.radius + 45 && d.atkCd <= 0) {
             d.atkCd = decoyAtkCd;
             callbacks.onDoorDamaged(targetRoom, d.dmg, 'DECOY SHADOW');
           }

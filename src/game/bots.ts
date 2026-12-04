@@ -209,7 +209,7 @@ export class BotController implements IActorController {
 
     this.thinkT -= dt;
     const slow = this.thinkT <= 0;
-    if (slow) this.thinkT = 0.45;
+    if (slow) this.thinkT = 0.54;
 
     const claimedInTick = new Set<number>();
     for (const sv of world.survivors) {
@@ -1161,8 +1161,10 @@ export class BotController implements IActorController {
       if (r.doorBroken && owner) {
         follow(owner.x, owner.y);
       } else {
-        const dDoor = Math.hypot(r.door.outX - m.x, r.door.outY - m.y);
-        if (dDoor > 26) {
+        const doorDx = Math.max(0, Math.abs(m.x - r.door.x) - Config.TILE * 0.5);
+        const doorDy = Math.max(0, Math.abs(m.y - r.door.y) - Config.TILE);
+        const doorBoxDist = Math.hypot(doorDx, doorDy);
+        if (doorBoxDist > m.radius + 32) {
           follow(r.door.outX, r.door.outY);
         } else {
           dispatch(m.id, { type: 'moveVec', dx: 0, dy: 0 });

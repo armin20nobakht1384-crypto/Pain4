@@ -152,14 +152,14 @@ const MAX_BLOOD_CRYSTALS = 12;
 const EMBER_POOL_SIZE = 24;
 const SURVIVOR_TIMER_CAP = 8;
 const DEMON_AGGRO_RANGE = 165;
-const DEMON_MOVE_SPEED = 78;
+const DEMON_MOVE_SPEED = 64;
 const DEMON_PATROL_RADIUS = 26;
 const MONSTER_ATTACK_DEMON_RANGE_PAD = 32;
 const CRYSTAL_PICKUP_RANGE_PAD = 20;
-const DEMON_CLEAVE_WINDUP = 0.48;
-const DEMON_THRUST_WINDUP = 0.44;
+const DEMON_CLEAVE_WINDUP = 0.56;
+const DEMON_THRUST_WINDUP = 0.52;
 const DEMON_STRIKE_DUR = 0.16;
-const DEMON_RECOVER_DUR = 0.3;
+const DEMON_RECOVER_DUR = 0.36;
 const DEMON_CLEAVE_RADIUS = 58;
 const DEMON_CLEAVE_HALF_ARC = 1.12; // ~128 deg wide sword sweep
 const DEMON_THRUST_LENGTH = 74;
@@ -852,7 +852,7 @@ export class HellZoneSystem {
       const pdy = targetY - d.y;
       const pDist = Math.hypot(pdx, pdy);
       if (pDist > 1.5) {
-        const pStep = Math.min(pDist, 42 * dt);
+        const pStep = Math.min(pDist, 34 * dt);
         d.x += (pdx / pDist) * pStep;
         d.y += (pdy / pDist) * pStep;
         if (Math.abs(pdx) > 0.5) d.facing = pdx >= 0 ? 1 : -1;

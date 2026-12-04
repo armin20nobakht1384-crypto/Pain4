@@ -5,13 +5,11 @@ import {
   getBlackMarketGearById,
   getWinStreakBounty,
 } from '../game/metaProgression';
-import type { Role } from '../game/types';
 import {
   accountStorageService,
   getXpForNextLevel,
   type PlayerProfile,
 } from '../services/accountStorage';
-import { ShieldIcon, SkullIcon } from './Icons';
 import {
   BloodKeyCratesTab,
   EmeraldGeomIcon,
@@ -20,59 +18,14 @@ import {
   ShardGeomIcon,
   SoulShardUpgradesTab,
 } from './MainMenuShopTabs';
-import { MonsterMenuTheme } from '../monster/MonsterMenuTheme';
 
 type HubTab = 'play' | 'crates' | 'upgrades' | 'market';
 
-interface RoleToggleProps {
-  selectedRole: Role;
-  onSelectRole: (role: Role) => void;
-}
-
-export function RoleToggle({ selectedRole, onSelectRole }: RoleToggleProps) {
-  return (
-    <div
-      className="grid grid-cols-2 w-full bg-[#0d1424] border border-white/15 rounded-xl p-1 gap-1"
-      role="group"
-      aria-label="Select Role"
-    >
-      <button
-        type="button"
-        onClick={() => onSelectRole('survivor')}
-        aria-pressed={selectedRole === 'survivor'}
-        className={`flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-2 rounded-lg text-xs font-extrabold tracking-wide whitespace-nowrap transition-transform active:scale-95 cursor-pointer ${
-          selectedRole === 'survivor'
-            ? 'bg-sky-600 text-white shadow-[0_4px_14px_rgba(14,165,233,0.45)]'
-            : 'bg-transparent text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        <ShieldIcon className="w-4 h-4 shrink-0" />
-        <span>SURVIVOR</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => onSelectRole('monster')}
-        aria-pressed={selectedRole === 'monster'}
-        className={`flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-2 rounded-lg text-xs font-extrabold tracking-wide whitespace-nowrap transition-transform active:scale-95 cursor-pointer ${
-          selectedRole === 'monster'
-            ? 'bg-rose-700 text-white shadow-[0_4px_14px_rgba(225,29,72,0.5)]'
-            : 'bg-transparent text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        <SkullIcon className="w-4 h-4 shrink-0" />
-        <span>MONSTER</span>
-      </button>
-    </div>
-  );
-}
-
 interface TitleScreenProps {
-  selectedRole: Role;
-  onSelectRole: (role: Role) => void;
   onPlay: () => void;
 }
 
-export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenProps) {
+export function TitleScreen({ onPlay }: TitleScreenProps) {
   const [profile, setProfile] = useState<PlayerProfile>(() =>
     accountStorageService.getProfile(),
   );
@@ -114,18 +67,6 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
       setProfile(res.profile);
     }
   }, [offeringCost]);
-
-  if (selectedRole === 'monster') {
-    return (
-      <MonsterMenuTheme
-        profile={profile}
-        onProfileChange={setProfile}
-        selectedRole={selectedRole}
-        onSelectRole={onSelectRole}
-        onPlay={onPlay}
-      />
-    );
-  }
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col overflow-hidden bg-[#060910]/96 text-slate-100">
@@ -279,10 +220,8 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
               </div>
             </div>
 
-            {/* Match Controls */}
+            {/* Match Controls (100% Survivor Extraction Defense) */}
             <div className="flex flex-col gap-2.5 pt-1">
-              <RoleToggle selectedRole={selectedRole} onSelectRole={onSelectRole} />
-
               {/* Blood Offering Toggle */}
               <button
                 type="button"
@@ -325,7 +264,7 @@ export function TitleScreen({ selectedRole, onSelectRole, onPlay }: TitleScreenP
               </button>
 
               <p className="text-[11px] font-medium text-slate-400 text-center whitespace-nowrap">
-                4 Survivors vs 1 Monster · Drag / WASD · Tap Room
+                Survivor Extraction Defense · Drag / WASD · Tap Room
               </p>
             </div>
           </div>

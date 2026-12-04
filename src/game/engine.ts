@@ -35,7 +35,7 @@ import {
   type MonsterRaceActionResult,
   type MonsterRaceEngineCallbacks,
 } from '../monster/monsterRaceEngine';
-import type { MonsterRaceAbilityId } from '../monster/monsterRaces';
+import type { MonsterRaceAbilityId, MonsterRaceId } from '../monster/monsterRaces';
 import type { MonsterSkillId } from '../monster/monsterSkills';
 import type {
   AudioPort,
@@ -97,8 +97,21 @@ const TIER2_EVOS: readonly MonsterEvoId[] = ['siege_breaker', 'phantom_step'];
 
 const PARTICLE_POOL_SIZE = Config.MAX_PARTICLES;
 
-// Combat & Bot Realism Tuning
-const SURVIVOR_BASE_SPEED = 172;
+export const AI_MONSTER_BLOODLINES: readonly MonsterRaceId[] = [
+  'blood_lycan',
+  'blood_weaver',
+  'doppelganger',
+] as const;
+
+export function selectAiMonsterBloodline(rng: () => number = Math.random): MonsterRaceId {
+  const idx = Math.floor(Math.max(0, Math.min(0.999999, rng())) * AI_MONSTER_BLOODLINES.length);
+  return AI_MONSTER_BLOODLINES[idx] ?? 'blood_lycan';
+}
+
+export const DOOR_HITBOX_SAFETY_MARGIN = 15;
+
+// Combat & Bot Realism Tuning (15-20% calmer global pacing)
+export const SURVIVOR_BASE_SPEED = 142;
 const MONSTER_BASE_HP_MULT = 1.75;
 const MONSTER_HP_LEVEL_BONUS = 0.09;
 const MONSTER_TURRET_GUN_DMG_MULT = 0.72;
@@ -106,18 +119,18 @@ const MONSTER_SIEGE_ARMOR_DR = 0.22; // 22% DR while actively besieging a door
 const MONSTER_FROST_ATK_SLOW_CAP = 0.25; // Never paralyze Monster melee rhythm
 const MONSTER_CORRIDOR_REGEN_DELAY = 4.5; // Out-of-combat seconds before corridor recovery
 const MONSTER_CORRIDOR_REGEN_PCT = 0.018; // ~1.8% Max HP/s stalker breath recovery
-const MONSTER_WINDUP_DUR = 0.15;
-const MONSTER_SURVIVOR_WINDUP_DUR = 0.36; // Readable windup vs Survivors for Timed Dodge
+const MONSTER_WINDUP_DUR = 0.17;
+const MONSTER_SURVIVOR_WINDUP_DUR = 0.4; // Readable windup vs Survivors for Timed Dodge
 const MONSTER_CLEAVE_DUR = 0.14;
-const MONSTER_RECOVER_DUR = 0.18;
+const MONSTER_RECOVER_DUR = 0.2;
 const SURVIVOR_DODGE_DUR = 0.24;
 const SURVIVOR_DODGE_IFRAMES = 0.28;
 const SURVIVOR_DODGE_CD = 1.8;
-const SURVIVOR_DODGE_SPEED = 470;
+const SURVIVOR_DODGE_SPEED = 390;
 const MONSTER_DODGE_DUR = 0.24;
 const MONSTER_DODGE_IFRAMES = 0.28;
 const MONSTER_DODGE_CD = 2.1;
-const MONSTER_DODGE_SPEED = 490;
+const MONSTER_DODGE_SPEED = 405;
 const PERFECT_DODGE_BUFF_DUR = 3.2;
 const PERFECT_DODGE_SLOWMO_DUR = 0.26;
 const PERFECT_DODGE_SLOWMO_SCALE = 0.32;
@@ -260,8 +273,8 @@ const ZOMBIE_RAID_MAX_ACTIVE = 10;
 const ZOMBIE_RAID_MAX_TOTAL = 18;
 const ZOMBIE_RAID_BASE_HP = 90;
 const ZOMBIE_RAID_BASE_DMG = 16;
-const ZOMBIE_RAID_BASE_SPD = 98;
-const ZOMBIE_RAID_ATK_CD = 0.95;
+const ZOMBIE_RAID_BASE_SPD = 80;
+const ZOMBIE_RAID_ATK_CD = 1.12;
 const ZOMBIE_RAID_TOP_SHARE = 0.7;
 const FOREST_PICKUPS_MAX_ACTIVE = 48;
 
@@ -1028,7 +1041,7 @@ export class GameEngine implements WorldView {
     const dayScaleIdx = Math.max(0, dayNumber - ZOMBIE_RAID_START_DAY);
     const raidHp = Math.round(ZOMBIE_RAID_BASE_HP * (1 + dayScaleIdx * 0.18));
     const raidDmg = Math.round(ZOMBIE_RAID_BASE_DMG * (1 + dayScaleIdx * 0.12));
-    const raidSpd = Math.min(118, ZOMBIE_RAID_BASE_SPD + dayScaleIdx * 4);
+    const raidSpd = Math.min(96, ZOMBIE_RAID_BASE_SPD + dayScaleIdx * 3);
 
     const topEntry = ranked[0];
     const hasOthers = ranked.length > 1;
@@ -1373,45 +1386,33 @@ export class GameEngine implements WorldView {
     }));
   }
 
-  startMatch(playerRole: Role, roster: RosterEntry[]): void {
-    this.playerRole = playerRole;
+  startMatch(_playerRole: Role, roster: RosterEntry[]): void {
+    // Survivor-only lock: human player is ALWAYS Survivor, Monster is 100% AI-controlled
+    this.playerRole = 'survivor';
     this.resetWorld();
     this.mode = 'PLAYING';
 
     const profile = accountStorageService.getProfile();
-    this.activeSurvivorPerk =
-      playerRole === 'survivor' ? profile.equippedSurvivorPerk : null;
-    this.activeMonsterRelic =
-      playerRole === 'monster' ? profile.equippedMonsterRelic : null;
-    this.activeEquippedWeapon =
-      playerRole === 'survivor' ? profile.equippedGear.weapon : null;
-    this.activeEquippedWearable =
-      playerRole === 'survivor' ? profile.equippedGear.wearable : null;
+    this.activeSurvivorPerk = profile.equippedSurvivorPerk;
+    this.activeMonsterRelic = null;
+    this.activeEquippedWeapon = profile.equippedGear.weapon;
+    this.activeEquippedWearable = profile.equippedGear.wearable;
     this.stats.bountyActive = profile.winStreak >= 3;
 
-    if (playerRole === 'survivor') {
-      const guaranteeRarePlus = profile.pendingBloodOffering === 'cursed_reroll_plus';
-      if (guaranteeRarePlus) {
-        accountStorageService.consumeBloodOffering();
-      }
-      const [c1, c2] = drawTwoUniqueContracts({
-        unlockedIds: profile.unlockedContractIds,
-        guaranteeRarePlus,
-      });
-      this.contractOffer = {
-        options: [c1.id, c2.id],
-        timer: 6.0,
-        activeId: null,
-        resolved: false,
-      };
-    } else {
-      this.contractOffer = {
-        options: [],
-        timer: 0,
-        activeId: null,
-        resolved: true,
-      };
+    const guaranteeRarePlus = profile.pendingBloodOffering === 'cursed_reroll_plus';
+    if (guaranteeRarePlus) {
+      accountStorageService.consumeBloodOffering();
     }
+    const [c1, c2] = drawTwoUniqueContracts({
+      unlockedIds: profile.unlockedContractIds,
+      guaranteeRarePlus,
+    });
+    this.contractOffer = {
+      options: [c1.id, c2.id],
+      timer: 6.0,
+      activeId: null,
+      resolved: false,
+    };
 
     const spawns = [
       { x: 320, y: 500 },
@@ -1420,24 +1421,28 @@ export class GameEngine implements WorldView {
       { x: 400, y: 780 },
     ];
     const colors = ['#2dd4bf', '#38bdf8', '#a78bfa', '#fbbf24'];
+    const hasPlayerSurvivor = roster.some((entry) => entry.role === 'survivor' && entry.isPlayer);
     let si = 0;
 
     for (const p of roster) {
       if (p.role === 'survivor') {
         const sp = spawns[si % 4];
-        const hasSpeedBoots = p.isPlayer && this.activeEquippedWearable === 'speed_boots';
-        const hasArmoredVest = p.isPlayer && this.activeEquippedWearable === 'armored_vest';
+        const isHumanSurvivor = p.isPlayer || (!hasPlayerSurvivor && si === 0);
+        const hasSpeedBoots = isHumanSurvivor && this.activeEquippedWearable === 'speed_boots';
+        const hasArmoredVest = isHumanSurvivor && this.activeEquippedWearable === 'armored_vest';
         const hasEquippedWeapon =
-          p.isPlayer &&
+          isHumanSurvivor &&
           (this.activeEquippedWeapon === 'shotgun' || this.activeEquippedWeapon === 'rifle');
-        const startSpeed = hasSpeedBoots ? 172 * GEAR_SPEED_BOOTS_MULT : 172;
+        const startSpeed = hasSpeedBoots
+          ? SURVIVOR_BASE_SPEED * GEAR_SPEED_BOOTS_MULT
+          : SURVIVOR_BASE_SPEED;
         const startMaxHp = hasArmoredVest ? Math.round(100 * GEAR_ARMORED_VEST_HP_MULT) : 100;
         const startGunLv = hasEquippedWeapon ? 1 : 0;
 
         this.survivors.push({
           id: p.id,
           name: p.name,
-          isPlayer: p.isPlayer,
+          isPlayer: isHumanSurvivor,
           color: colors[si % 4],
           x: sp.x,
           y: sp.y,
@@ -1508,7 +1513,7 @@ export class GameEngine implements WorldView {
         this.monster = {
           id: p.id,
           name: p.name,
-          isPlayer: p.isPlayer,
+          isPlayer: false,
           x: Config.CENTER_X,
           y: Config.CENTER_Y,
           radius: 15,
@@ -1583,7 +1588,8 @@ export class GameEngine implements WorldView {
     this.spawnWoodsWave();
     this.hellZone.reset(this.monster?.dmg);
     this.monsterSkillEngine.resetForMatch();
-    this.monsterRaceEngine.resetForMatch();
+    const aiBloodline = selectAiMonsterBloodline();
+    this.monsterRaceEngine.resetForMatch(aiBloodline);
     this.audio.setPaused(false);
     this.audio.setPhaseAtmosphere(this.phase, true);
   }
@@ -1759,7 +1765,9 @@ export class GameEngine implements WorldView {
 
     if (s.roomId === null) {
       for (const r of this.rooms) {
-        if (r.ownerId === null && wx >= r.x && wx <= r.x + r.w && wy >= r.y && wy <= r.y + r.h) {
+        const insideRoom = wx >= r.x && wx <= r.x + r.w && wy >= r.y && wy <= r.y + r.h;
+        const onRoomDoor = this.isPointInDoorInteractBox(r, wx, wy);
+        if (r.ownerId === null && (insideRoom || onRoomDoor)) {
           this.dispatch(s.id, { type: 'walkToRoom', roomId: r.id });
           this.audio.play('click');
           return { claimedRoom: true, drawerTarget: null };
@@ -1769,11 +1777,12 @@ export class GameEngine implements WorldView {
     }
 
     const r = this.rooms[s.roomId];
+    // Prioritize forgiving 2-tile vertical door AABB (+15px margin) across all phases & all 4 rooms
+    if (this.isPointInDoorInteractBox(r, wx, wy)) {
+      return { claimedRoom: false, drawerTarget: { type: 'door' } };
+    }
     if (Math.hypot(wx - r.bed.x, wy - r.bed.y) <= 38) {
       return { claimedRoom: false, drawerTarget: { type: 'bed' } };
-    }
-    if (Math.hypot(wx - r.door.x, wy - r.door.y) <= 44) {
-      return { claimedRoom: false, drawerTarget: { type: 'door' } };
     }
     if (Math.hypot(wx - r.blackMarketPos.x, wy - r.blackMarketPos.y) <= 32) {
       return { claimedRoom: false, drawerTarget: { type: 'blackMarket' } };
@@ -3706,12 +3715,21 @@ export class GameEngine implements WorldView {
    * (40px wide × 80px tall centered at rm.door.x, rm.door.y).
    * Eliminates corner/vertical-offset blind spots on the bottom two doors.
    */
-  private distanceToDoorBox(rm: Room, x: number, y: number): number {
+  distanceToDoorBox(rm: Room, x: number, y: number): number {
     const halfW = Config.TILE * 0.5;
     const halfH = Config.TILE;
     const dx = Math.max(0, Math.abs(x - rm.door.x) - halfW);
     const dy = Math.max(0, Math.abs(y - rm.door.y) - halfH);
     return Math.hypot(dx, dy);
+  }
+
+  /**
+   * Forgiving tap/upgrade hitbox for any room's 2-tile door (+15px margin on all sides).
+   */
+  isPointInDoorInteractBox(rm: Room, wx: number, wy: number): boolean {
+    const halfW = Config.TILE * 0.5 + DOOR_HITBOX_SAFETY_MARGIN;
+    const halfH = Config.TILE + DOOR_HITBOX_SAFETY_MARGIN;
+    return Math.abs(wx - rm.door.x) <= halfW && Math.abs(wy - rm.door.y) <= halfH;
   }
 
   private triggerSurvivorDodge(s: Survivor): void {
@@ -4061,7 +4079,7 @@ export class GameEngine implements WorldView {
           ? this.bloodBait.roomId
           : null;
       let bestDoorRm: Room | null = null;
-      let bestDoorDist = m.radius + 44;
+      let bestDoorDist = m.radius + 44 + DOOR_HITBOX_SAFETY_MARGIN;
       for (let ri = 0; ri < this.rooms.length; ri++) {
         const rm = this.rooms[ri];
         if (rm.doorBroken) continue;
@@ -4231,9 +4249,9 @@ export class GameEngine implements WorldView {
       return;
     }
 
-    // 2. Resolve Door Cleave (NIGHT only) — exact 2-tile Door AABB reach across ALL 4 doors
+    // 2. Resolve Door Cleave (NIGHT only) — exact 2-tile Door AABB reach (+15px forgiving margin) across ALL 4 doors
     if (this.phase === 'NIGHT') {
-      const resolveReach = m.radius + 58;
+      const resolveReach = m.radius + 58 + DOOR_HITBOX_SAFETY_MARGIN;
       let targetRm: Room | null = null;
       if (m.atkTargetType === 'door' && typeof m.atkTargetId === 'number') {
         const cand = this.rooms[m.atkTargetId];
@@ -5058,15 +5076,24 @@ export class GameEngine implements WorldView {
         const mag = Math.hypot(s.vx, s.vy);
         if (mag > 0.05) {
           wantsMove = true;
-          const nx = s.vx / Math.max(1, mag);
-          const ny = s.vy / Math.max(1, mag);
+          const clampedMag = Math.min(1, mag);
+          const nx = (s.vx / mag) * clampedMag;
+          const ny = (s.vy / mag) * clampedMag;
+          const desVx = nx * moveSpeed;
+          const desVy = ny * moveSpeed;
           if (s.isPlayer) {
-            this.nav.moveWithCollision(s, nx * moveSpeed * dt, ny * moveSpeed * dt, this.rooms, false);
-            if (Math.abs(nx) > 0.1) s.facing = nx > 0 ? 1 : -1;
-            s.aimAngle = Math.atan2(ny, nx);
+            // Smooth ease-in/ease-out inertial movement for responsive, non-erratic touch & keyboard navigation
+            const accel = 1 - Math.exp(-12.5 * dt);
+            s.moveVelX = (s.moveVelX ?? 0) + (desVx - (s.moveVelX ?? 0)) * accel;
+            s.moveVelY = (s.moveVelY ?? 0) + (desVy - (s.moveVelY ?? 0)) * accel;
+            const curMag = Math.hypot(s.moveVelX, s.moveVelY);
+            const cap = curMag > moveSpeed ? moveSpeed / curMag : 1;
+            const mx = s.moveVelX * cap;
+            const my = s.moveVelY * cap;
+            this.nav.moveWithCollision(s, mx * dt, my * dt, this.rooms, false);
+            if (Math.abs(mx) > 6) s.facing = mx > 0 ? 1 : -1;
+            if (curMag > 6) s.aimAngle = Math.atan2(my, mx);
           } else {
-            const desVx = nx * moveSpeed;
-            const desVy = ny * moveSpeed;
             const accel = Math.min(1, dt * 8.5);
             s.moveVelX = (s.moveVelX ?? 0) + (desVx - (s.moveVelX ?? 0)) * accel;
             s.moveVelY = (s.moveVelY ?? 0) + (desVy - (s.moveVelY ?? 0)) * accel;
@@ -5085,7 +5112,19 @@ export class GameEngine implements WorldView {
             while (diff < -Math.PI) diff += Math.PI * 2;
             s.aimAngle += diff * Math.min(1, dt * ((s.glanceT ?? 0) > 0 ? 13 : 8.5));
           }
-        } else if (!s.isPlayer) {
+        } else if (s.isPlayer) {
+          // Crisp high-friction ease-out stop so releasing touch joystick never slides erratically
+          const decel = Math.exp(-15.5 * dt);
+          s.moveVelX = (s.moveVelX ?? 0) * decel;
+          s.moveVelY = (s.moveVelY ?? 0) * decel;
+          const remMag = Math.hypot(s.moveVelX, s.moveVelY);
+          if (remMag > 4) {
+            this.nav.moveWithCollision(s, s.moveVelX * dt, s.moveVelY * dt, this.rooms, false);
+          } else {
+            s.moveVelX = 0;
+            s.moveVelY = 0;
+          }
+        } else {
           const decel = Math.exp(-11 * dt);
           s.moveVelX = (s.moveVelX ?? 0) * decel;
           s.moveVelY = (s.moveVelY ?? 0) * decel;
@@ -5610,8 +5649,12 @@ export class GameEngine implements WorldView {
     }
     if (hitAnySurvivor) return;
 
-    // 2. Otherwise resolve heavy spiked-plank slam on target door
-    if (doorRm && !doorRm.doorBroken && this.distanceToDoorBox(doorRm, z.x, z.y) <= z.radius + 36) {
+    // 2. Otherwise resolve heavy spiked-plank slam on target door (+15px forgiving hitbox margin)
+    if (
+      doorRm &&
+      !doorRm.doorBroken &&
+      this.distanceToDoorBox(doorRm, z.x, z.y) <= z.radius + 36 + DOOR_HITBOX_SAFETY_MARGIN
+    ) {
       const doorDmg = z.dmg;
       doorRm.doorHp = Math.max(0, doorRm.doorHp - doorDmg);
       doorRm.doorFlash = 0.22;
@@ -5711,7 +5754,11 @@ export class GameEngine implements WorldView {
     // Step active club-swing FSM before moving
     if (z.atkPhase && z.atkPhase !== 'idle') {
       z.atkPhaseT = Math.max(0, (z.atkPhaseT ?? 0) - dt);
-      if (rm && !rm.doorBroken && this.distanceToDoorBox(rm, z.x, z.y) <= z.radius + 36) {
+      if (
+        rm &&
+        !rm.doorBroken &&
+        this.distanceToDoorBox(rm, z.x, z.y) <= z.radius + 36 + DOOR_HITBOX_SAFETY_MARGIN
+      ) {
         raid.attackingDoor = true;
       }
       if (z.atkPhaseT <= 0) {
@@ -5755,7 +5802,7 @@ export class GameEngine implements WorldView {
     // 3. If target door is intact, march to door exterior and deal telegraphed spiked-plank slams
     if (!rm.doorBroken) {
       const doorBoxDist = this.distanceToDoorBox(rm, z.x, z.y);
-      if (doorBoxDist <= z.radius + 26) {
+      if (doorBoxDist <= z.radius + 26 + DOOR_HITBOX_SAFETY_MARGIN) {
         raid.attackingDoor = true;
         z.aimAngle = Math.atan2(rm.door.y - z.y, rm.door.x - z.x);
         z.facing = rm.door.x >= z.x ? 1 : -1;
@@ -6676,8 +6723,25 @@ export class GameEngine implements WorldView {
       }
     }
 
-    // AI Monster Night Overrides: Blackout, Phantom Step, Blood Bait, Siren Pursuit, Trap Stalker
+    // AI Monster Night Overrides: Auto-Draft Skills, Bloodline Abilities, Blackout, Phantom Step, Blood Bait
     if (this.phase === 'NIGHT') {
+      if (!m.isPlayer && this.monsterSkillEngine.activeDraft) {
+        const opts = this.monsterSkillEngine.activeDraft.options;
+        if (opts.length > 0) {
+          const pick = opts[Math.random() < 0.5 ? 0 : opts.length - 1];
+          const replaceId = this.monsterSkillEngine.activeDraft.requiresReplace
+            ? this.monsterSkillEngine.slottedSkills[0]
+            : undefined;
+          this.selectMonsterDraftSkill(pick, replaceId);
+        }
+      }
+      if (!m.isPlayer && this.monsterRaceEngine.mana >= 30 && Math.random() < dt * 0.45) {
+        // AI Monster leverages its spawned Bloodline's unlocked abilities (respecting progression unlocks & mana)
+        for (const slot of [2, 1, 0] as const) {
+          const res = this.activateMonsterRaceAbility(slot);
+          if (res.ok) break;
+        }
+      }
       if (!m.isPlayer && m.blackoutCd <= 0 && m.blackoutT <= 0) {
         let nearOccupiedDoor = false;
         for (let ri = 0; ri < this.rooms.length; ri++) {
@@ -6685,7 +6749,7 @@ export class GameEngine implements WorldView {
           if (
             !rm.doorBroken &&
             rm.ownerId !== null &&
-            Math.hypot(rm.door.x - m.x, rm.door.y - m.y) <= 180
+            this.distanceToDoorBox(rm, m.x, m.y) <= 180
           ) {
             nearOccupiedDoor = true;
             break;

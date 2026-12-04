@@ -1,6 +1,5 @@
 import React from 'react';
-import type { MatchEndResult, Role } from '../game/types';
-import { RoleToggle } from './TitleScreen';
+import type { MatchEndResult } from '../game/types';
 
 interface PauseModalProps {
   onResume: () => void;
@@ -54,16 +53,12 @@ export function PauseModal({ onResume, onRestart, onTitle }: PauseModalProps) {
 
 interface EndScreenProps {
   result: MatchEndResult;
-  selectedRole: Role;
-  onSelectRole: (role: Role) => void;
   onReplay: () => void;
   onTitle: () => void;
 }
 
 export function EndScreen({
   result,
-  selectedRole,
-  onSelectRole,
   onReplay,
   onTitle,
 }: EndScreenProps) {
@@ -105,10 +100,10 @@ export function EndScreen({
         </div>
         <div>
           <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
-            {result.role === 'survivor' ? 'Cash Printed' : 'Eliminations'}
+            Cash Printed
           </div>
           <div className="text-lg font-extrabold font-mono-num text-white">
-            {result.role === 'survivor' ? `$${result.stats.cash}` : `${result.stats.kills}/4`}
+            ${result.stats.cash}
           </div>
         </div>
         <div>
@@ -123,12 +118,11 @@ export function EndScreen({
           <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
             Role
           </div>
-          <div className="text-lg font-extrabold text-white uppercase">{result.role}</div>
+          <div className="text-lg font-extrabold text-white uppercase">SURVIVOR</div>
         </div>
       </div>
 
       <div className="w-full max-w-[296px] flex flex-col items-center gap-3">
-        <RoleToggle selectedRole={selectedRole} onSelectRole={onSelectRole} />
         <button
           type="button"
           data-start="true"

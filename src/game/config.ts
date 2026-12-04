@@ -42,9 +42,9 @@ export const Config = {
   WOODS_SPEED_MULT: 1.12,
   WOODS_MAX_ZOMBIES: 8,
   WOODS_ZOMBIE_HP: 45,
-  WOODS_ZOMBIE_SPD: 66,
+  WOODS_ZOMBIE_SPD: 54,
   WOODS_ZOMBIE_DMG: 10,
-  WOODS_ZOMBIE_ATK_CD: 1.15,
+  WOODS_ZOMBIE_ATK_CD: 1.36,
   WOODS_ZOMBIE_KILL_CASH: 18,
   WOODS_SHOTGUN_AUTO_RANGE: 175,
   EXTRACTION_PANIC_SEC: 10,
@@ -132,17 +132,17 @@ export const Config = {
     { dmg: 76, cost: 300 },
   ],
   MONSTERS: [
-    { hp: 520, dmg: 20, atkCd: 1.0, spd: 164, xp: 160 },
-    { hp: 880, dmg: 34, atkCd: 0.9, spd: 174, xp: 240 },
-    { hp: 1380, dmg: 52, atkCd: 0.82, spd: 184, xp: 300 },
-    { hp: 2000, dmg: 75, atkCd: 0.75, spd: 194, xp: 420 },
-    { hp: 2750, dmg: 102, atkCd: 0.7, spd: 204, xp: 9999 },
+    { hp: 520, dmg: 20, atkCd: 1.18, spd: 136, xp: 160 },
+    { hp: 880, dmg: 34, atkCd: 1.06, spd: 144, xp: 240 },
+    { hp: 1380, dmg: 52, atkCd: 0.96, spd: 152, xp: 300 },
+    { hp: 2000, dmg: 75, atkCd: 0.88, spd: 160, xp: 420 },
+    { hp: 2750, dmg: 102, atkCd: 0.82, spd: 168, xp: 9999 },
   ],
   MONSTER_DOOR_XP: 13, // Rewarding XP per door hit
   MONSTER_NIGHT_PASSIVE_XP_PER_SEC: 4.5, // Steady NIGHT Threat XP -> LV.2 late N1/early N2, LV.3 N2/N3, LV.4 late game
   MONSTER_KILL_XP: 45,
   MONSTER_EVOLVE_HEAL_PCT: 0.18, // +18% max HP flat bonus on level-up (never full-heal)
-  MONSTER_HUNTER_SPEED_MULT: 1.35, // +35% chase speed when hunting exposed survivors at NIGHT
+  MONSTER_HUNTER_SPEED_MULT: 1.26, // +26% chase speed when hunting exposed survivors at NIGHT
   MONSTER_RETREAT_HP_PCT: 0.25, // Commit harder before retreating to summoning circle
   MONSTER_RETARGET_DMG_PCT: 0.38, // >38% max HP lost on one door triggers hiss/retreat/retarget
   DRAWER_INPUT_GUARD_MS: 280, // Mobile ghost-click guard after opening room build/action drawer

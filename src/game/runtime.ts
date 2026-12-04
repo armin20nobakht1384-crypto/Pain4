@@ -145,13 +145,14 @@ export class GameRuntime {
     this.callbacks.onPauseChange(false);
   }
 
-  startMatch(playerRole: Role, roster?: RosterEntry[], startPhase?: 'PREP' | 'NIGHT'): void {
-    const finalRoster = roster ?? GameEngine.buildRoster(playerRole);
+  startMatch(_playerRole?: Role, roster?: RosterEntry[], startPhase?: 'PREP' | 'NIGHT'): void {
+    const lockedRole: Role = 'survivor';
+    const finalRoster = roster ?? GameEngine.buildRoster(lockedRole);
     this.actorController.reset();
     this.setDrawerTarget(null);
     this.clearInputs();
     this.setScoutMode(false);
-    this.engine.startMatch(playerRole, finalRoster);
+    this.engine.startMatch(lockedRole, finalRoster);
 
     if (startPhase === 'NIGHT') {
       // Advance immediately across the PREP -> NIGHT boundary for deterministic verification
@@ -167,12 +168,7 @@ export class GameRuntime {
     this.callbacks.onPauseChange(false);
     this.emitHudNow();
     if (startPhase !== 'NIGHT') {
-      this.callbacks.onBanner(
-        playerRole === 'survivor'
-          ? 'TAP OR WALK INTO A ROOM TO CLAIM!'
-          : 'CHARGING... HUNT BEGINS SOON!',
-        'prep',
-      );
+      this.callbacks.onBanner('TAP OR WALK INTO A ROOM TO CLAIM!', 'prep');
     }
   }
 
@@ -352,21 +348,7 @@ export class GameRuntime {
         return;
       }
       if (this.engine.mode === 'PLAYING') {
-        if (this.engine.playerRole === 'monster') {
-          if (e.code === 'Space') {
-            e.preventDefault();
-            this.dispatchPlayer({ type: 'attack' });
-          } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyQ') {
-            e.preventDefault();
-            this.dispatchPlayer({ type: 'dodge' });
-          } else if (e.code === 'Digit1') {
-            this.dispatchPlayer({ type: 'useSkill', skill: 'roar' });
-          } else if (e.code === 'Digit2') {
-            this.dispatchPlayer({ type: 'useSkill', skill: 'frenzy' });
-          } else if (e.code === 'Digit3') {
-            this.dispatchPlayer({ type: 'useSkill', skill: 'dash' });
-          }
-        } else if (e.code === 'KeyE') {
+        if (e.code === 'KeyE') {
           this.toggleScoutMode();
         } else if (e.code === 'KeyR') {
           this.dispatchPlayer({ type: 'emergencyRepair' });
@@ -485,9 +467,21 @@ export class GameRuntime {
     this.renderer.joy.cy = this.renderer.joy.sy + Math.sin(a) * c;
 
     const pl = this.engine.getPlayer();
-    if (pl && d > deadzone) {
-      if (this.renderer.cam.scoutMode) this.setScoutMode(false);
-      this.engine.dispatch(pl.id, { type: 'moveVec', dx: Math.cos(a), dy: Math.sin(a) });
+    if (pl) {
+      if (d > deadzone) {
+        if (this.renderer.cam.scoutMode) this.setScoutMode(false);
+        const span = Math.max(1, 38 - deadzone);
+        const rawNorm = Math.min(1, (d - deadzone) / span);
+        // Smooth quadratic-blended analog curve for precise, weighty touch control
+        const easedMag = rawNorm * (0.45 + 0.55 * rawNorm);
+        this.engine.dispatch(pl.id, {
+          type: 'moveVec',
+          dx: Math.cos(a) * easedMag,
+          dy: Math.sin(a) * easedMag,
+        });
+      } else {
+        this.engine.dispatch(pl.id, { type: 'moveVec', dx: 0, dy: 0 });
+      }
     }
   };
 

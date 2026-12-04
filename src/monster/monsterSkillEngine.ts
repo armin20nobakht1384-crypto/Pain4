@@ -91,8 +91,8 @@ export const BLOOD_CRYSTAL_HEAL_COOLDOWN_SEC = 8.0; // 8s CD
 const ALLIED_DEMON_POOL_SIZE = 4;
 const ALLIED_DEMON_MAX_HP = 180;
 const ALLIED_DEMON_DOOR_DMG = 22;
-const ALLIED_DEMON_ATK_CD = 0.95;
-const ALLIED_DEMON_SPEED = 132;
+const ALLIED_DEMON_ATK_CD = 1.12;
+const ALLIED_DEMON_SPEED = 108;
 
 const COMMON_SKILL_IDS: readonly MonsterSkillId[] = [
   'thick_hide',
@@ -975,8 +975,10 @@ export class MonsterSkillEngine {
         callbacks.moveActorWithCollision(d, (dx / dist) * step, (dy / dist) * step);
       }
 
-      const doorDist = Math.hypot(targetRoom.door.x - d.x, targetRoom.door.y - d.y);
-      if (doorDist <= 56 && d.atkCd <= 0) {
+      const doorDx = Math.max(0, Math.abs(d.x - targetRoom.door.x) - 20);
+      const doorDy = Math.max(0, Math.abs(d.y - targetRoom.door.y) - 40);
+      const doorBoxDist = Math.hypot(doorDx, doorDy);
+      if (doorBoxDist <= d.radius + 45 && d.atkCd <= 0) {
         d.atkCd = ALLIED_DEMON_ATK_CD;
         callbacks.onDoorDamaged(targetRoom, d.dmg, 'SUMMONED DEMON');
       }

@@ -8,28 +8,20 @@ import type {
   EventFeedTone,
   GameCommand,
   HudSnapshot,
-  MonsterEvoId,
-  MonsterSkillKey,
   NightEventId,
 } from '../game/types';
 import {
   BedIcon,
   BoltIcon,
-  ClawIcon,
   CrosshairIcon,
-  DashIcon,
   DoorIcon,
   DroneIcon,
   EyeIcon,
-  FrenzyIcon,
   FrostIcon,
-  HomeIcon,
   PauseIcon,
   PrinterIcon,
-  RoarIcon,
   SoundOffIcon,
   SoundOnIcon,
-  SunIcon,
   TurretIcon,
   WrenchIcon,
 } from './Icons';
@@ -217,40 +209,6 @@ function renderStructureIcon(icon?: DrawerActionItem['icon']) {
   }
 }
 
-const MONSTER_EVO_META: Record<
-  MonsterEvoId,
-  { name: string; tag: string; desc: string; border: string; badge: string }
-> = {
-  emp_roar: {
-    name: 'EMP ROAR',
-    tag: 'PASSIVE',
-    desc: 'Blackout stuns all Survivor turrets for 4s',
-    border: 'border-purple-400/80 bg-[#1a0b2e]/95',
-    badge: 'text-purple-300',
-  },
-  trap_stalker: {
-    name: 'TRAP STALKER',
-    tag: 'PASSIVE',
-    desc: 'Drop & Ruin thieves leave 8s trails (+20% SPD)',
-    border: 'border-rose-400/80 bg-[#2d0914]/95',
-    badge: 'text-rose-300',
-  },
-  siege_breaker: {
-    name: 'SIEGE BREAKER',
-    tag: 'PASSIVE',
-    desc: 'Every 4th door hit deals 2X dmg + screen shake',
-    border: 'border-amber-400/80 bg-[#2b1806]/95',
-    badge: 'text-amber-300',
-  },
-  phantom_step: {
-    name: 'PHANTOM STEP',
-    tag: 'ACTIVE • 22s CD',
-    desc: '3s spectral phase immune to turret fire',
-    border: 'border-cyan-400/80 bg-[#07212c]/95',
-    badge: 'text-cyan-300',
-  },
-};
-
 const NIGHT_EVENT_TELEGRAPH_LABEL: Record<NightEventId, string> = {
   door_rust: 'DOOR RUST INCOMING',
   greed_fog: 'GREED FOG',
@@ -409,7 +367,6 @@ export function GameHud({
     hud.monsterMaxHp > 0 ? Math.max(0, Math.min(100, (hud.monsterHp / hud.monsterMaxHp) * 100)) : 0;
 
   const surv = hud.survivor;
-  const mons = hud.monster;
 
   const canUpgradeDoor = Boolean(
     surv && surv.roomId !== null && surv.doorCost !== null && !surv.doorBroken && surv.cash >= surv.doorCost,
@@ -430,9 +387,6 @@ export function GameHud({
     surv && surv.roomId !== null && surv.bedCost !== null && surv.cash >= surv.bedCost,
   );
   const canUpgradeGun = Boolean(surv && surv.gunCost !== null && surv.cash >= surv.gunCost);
-  const canHunt = Boolean(
-    surv && surv.roomId !== null && (surv.isHunting || surv.inWoods || hud.phase === 'DAY'),
-  );
 
   const showBanner = Boolean(
     banner && !(hud.phase === 'PREP' && banner.tone === 'prep'),
@@ -767,8 +721,8 @@ export function GameHud({
         )}
       </div>
 
-      {/* BOTTOM DOCK: CONTEXT DRAWER + ROLE ACTION BAR */}
-      <div className="flex flex-col gap-2">
+      {/* BOTTOM DOCK: CONTEXT DRAWER + SURVIVOR ACTION BAR */}
+      <div className="pointer-events-none flex flex-col gap-2">
         {hud.drawer && (
           <div
             data-testid="action-drawer"
@@ -1607,9 +1561,9 @@ export function GameHud({
           </div>
         )}
 
-        {/* ACTIVE COMBAT ACTIONS: THUMB-FRIENDLY DODGE + SHOTGUN TRIGGER (right-aligned above quick bar) */}
-        {hud.playerRole === 'survivor' && surv && surv.alive && (
-          <div className="pointer-events-none flex items-end justify-end gap-2">
+        {/* ACTIVE COMBAT ACTIONS: ENLARGED, ERGONOMICALLY REPOSITIONED DODGE (+40px up, +30px left) + SHOTGUN */}
+        {surv && surv.alive && (
+          <div className="pointer-events-none flex items-end justify-end gap-3 mb-[40px] mr-[30px]">
             {showShotgunFire && (
               <button
                 type="button"
@@ -1650,13 +1604,13 @@ export function GameHud({
               </button>
             )}
 
-            {/* Ergonomic Circular Timed Dodge Button (i-frames + Perfect Dodge counter trigger) */}
+            {/* Ergonomic Circular Timed Dodge Button (+30% larger: 70x70px, shifted 40px up & 30px left) */}
             {(() => {
               const cd = surv.dodgeCd ?? 0;
               const maxCd = Math.max(0.1, surv.dodgeMaxCd || 1.8);
               const ready = cd <= 0.02;
               const pct = ready ? 1 : Math.max(0, 1 - cd / maxCd);
-              const circ = 2 * Math.PI * 22;
+              const circ = 2 * Math.PI * 28;
               const threatPulse = ready && surv.incomingThreat;
               const counterActive = surv.perfectBuffT > 0;
               return (
@@ -1674,36 +1628,36 @@ export function GameHud({
                     e.stopPropagation();
                     e.currentTarget.blur();
                   }}
-                  className={`pointer-events-auto relative w-[54px] h-[54px] rounded-full border-2 flex flex-col items-center justify-center transition-transform shrink-0 shadow-[0_8px_20px_rgba(0,0,0,0.75)] ${
+                  className={`pointer-events-auto relative w-[70px] h-[70px] rounded-full border-2 flex flex-col items-center justify-center transition-transform shrink-0 shadow-[0_10px_24px_rgba(0,0,0,0.78)] ${
                     threatPulse
-                      ? 'bg-[#0c4a6e] border-amber-300 text-white cursor-pointer active:scale-90 animate-pulse shadow-[0_0_24px_rgba(251,191,36,0.75)]'
+                      ? 'bg-[#0c4a6e] border-amber-300 text-white cursor-pointer active:scale-90 animate-pulse shadow-[0_0_26px_rgba(251,191,36,0.78)]'
                       : counterActive && ready
-                        ? 'bg-[#075985] border-sky-300 text-white cursor-pointer active:scale-90 shadow-[0_0_20px_rgba(56,189,248,0.65)]'
+                        ? 'bg-[#075985] border-sky-300 text-white cursor-pointer active:scale-90 shadow-[0_0_22px_rgba(56,189,248,0.68)]'
                         : ready
                           ? 'bg-[#0b192c]/95 hover:bg-[#0e2642] border-sky-400/85 text-sky-100 cursor-pointer active:scale-90'
                           : 'bg-[#090d16]/88 border-white/15 text-slate-400 opacity-75 cursor-not-allowed'
                   }`}
                 >
                   <svg
-                    viewBox="0 0 50 50"
+                    viewBox="0 0 64 64"
                     className="pointer-events-none absolute inset-0 w-full h-full -rotate-90"
                     aria-hidden="true"
                   >
                     <circle
-                      cx="25"
-                      cy="25"
-                      r="22"
+                      cx="32"
+                      cy="32"
+                      r="28"
                       fill="none"
                       stroke="rgba(255,255,255,0.12)"
-                      strokeWidth="3"
+                      strokeWidth="3.5"
                     />
                     <circle
-                      cx="25"
-                      cy="25"
-                      r="22"
+                      cx="32"
+                      cy="32"
+                      r="28"
                       fill="none"
-                      stroke={threatPulse ? '#fde047' : counterActive ? '#38bdf8' : '#38bdf8'}
-                      strokeWidth="3"
+                      stroke={threatPulse ? '#fde047' : '#38bdf8'}
+                      strokeWidth="3.5"
                       strokeDasharray={circ}
                       strokeDashoffset={circ * (1 - pct)}
                       strokeLinecap="round"
@@ -1716,7 +1670,7 @@ export function GameHud({
                     strokeWidth="2.4"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    className={`w-4 h-4 ${threatPulse ? 'text-amber-300' : 'text-sky-300'}`}
+                    className={`w-5 h-5 ${threatPulse ? 'text-amber-300' : 'text-sky-300'}`}
                     aria-hidden="true"
                   >
                     <path d="M5 12h11" />
@@ -1724,7 +1678,7 @@ export function GameHud({
                     <path d="M3 8h4" />
                     <path d="M3 16h4" />
                   </svg>
-                  <span className="text-[7.5px] font-black tracking-[0.08em] leading-none mt-0.5 font-mono-num">
+                  <span className="text-[9px] font-black tracking-[0.08em] leading-none mt-0.5 font-mono-num">
                     {ready ? (threatPulse ? 'DODGE!' : 'DODGE') : `${cd.toFixed(1)}s`}
                   </span>
                 </button>
@@ -1733,12 +1687,12 @@ export function GameHud({
           </div>
         )}
 
-        {/* SURVIVOR QUICK BAR */}
-        {hud.playerRole === 'survivor' && surv && (
+        {/* SURVIVOR QUICK BAR (Unified 100% Survivor Extraction Defense — no bottom-right HUNT button) */}
+        {surv && (
           <div
             data-testid="survivor-bar"
-            className={`pointer-events-auto grid ${
-              showEmergencyRepair ? 'grid-cols-5 gap-1' : 'grid-cols-4 gap-1.5'
+            className={`pointer-events-none grid ${
+              showEmergencyRepair ? 'grid-cols-4 gap-1.5' : 'grid-cols-3 gap-1.5'
             }`}
           >
             <button
@@ -1749,7 +1703,7 @@ export function GameHud({
                 onDispatch({ type: 'buyOrUpgrade', target: 'door' });
                 e.currentTarget.blur();
               }}
-              className={`flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border bg-[#090d16]/92 text-white transition-transform ${
+              className={`pointer-events-auto flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border bg-[#090d16]/92 text-white transition-transform ${
                 canUpgradeDoor
                   ? 'border-white/15 cursor-pointer active:scale-95 hover:border-sky-400/50'
                   : 'border-white/10 opacity-45 cursor-not-allowed'
@@ -1774,7 +1728,7 @@ export function GameHud({
                   onDispatch({ type: 'emergencyRepair' });
                   e.currentTarget.blur();
                 }}
-                className={`flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border transition-transform ${
+                className={`pointer-events-auto flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border transition-transform ${
                   surv.repairActive
                     ? 'bg-emerald-950/95 border-emerald-400 text-emerald-200 shadow-[0_0_16px_rgba(74,222,128,0.45)]'
                     : canEmergencyRepair
@@ -1804,7 +1758,7 @@ export function GameHud({
                 onDispatch({ type: 'buyOrUpgrade', target: 'bed' });
                 e.currentTarget.blur();
               }}
-              className={`flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border bg-[#090d16]/92 text-white transition-transform ${
+              className={`pointer-events-auto flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border bg-[#090d16]/92 text-white transition-transform ${
                 canUpgradeBed
                   ? 'border-white/15 cursor-pointer active:scale-95 hover:border-sky-400/50'
                   : 'border-white/10 opacity-45 cursor-not-allowed'
@@ -1827,7 +1781,7 @@ export function GameHud({
                 onDispatch({ type: 'buyOrUpgrade', target: 'gun' });
                 e.currentTarget.blur();
               }}
-              className={`flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border bg-[#090d16]/92 text-white transition-transform ${
+              className={`pointer-events-auto flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border bg-[#090d16]/92 text-white transition-transform ${
                 canUpgradeGun
                   ? 'border-white/15 cursor-pointer active:scale-95 hover:border-amber-400/60'
                   : 'border-white/10 opacity-45 cursor-not-allowed'
@@ -1841,279 +1795,8 @@ export function GameHud({
                 {surv.gunCost !== null ? `$${surv.gunCost}` : 'MAX'}
               </span>
             </button>
-
-            <button
-              type="button"
-              tabIndex={-1}
-              disabled={!canHunt}
-              onClick={(e) => {
-                onDispatch({ type: 'toggleHunt' });
-                e.currentTarget.blur();
-              }}
-              className={`flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-xl border transition-transform ${
-                surv.isHunting || (surv.inWoods && surv.roomId !== null)
-                  ? surv.extractionPanic
-                    ? 'bg-rose-600 border-amber-300 text-white shadow-[0_0_16px_rgba(244,63,94,0.7)] cursor-pointer active:scale-95'
-                    : 'bg-sky-600 border-sky-300 text-white cursor-pointer active:scale-95'
-                  : hud.phase === 'DAY' && surv.roomId !== null
-                    ? 'bg-amber-500 border-amber-200 text-slate-950 shadow-[0_0_16px_rgba(245,158,11,0.65)] cursor-pointer active:scale-95'
-                    : 'bg-[#090d16]/92 border-white/10 text-white opacity-45 cursor-not-allowed'
-              }`}
-            >
-              {surv.isHunting || (surv.inWoods && surv.roomId !== null) ? (
-                <HomeIcon className="w-4 h-4" />
-              ) : (
-                <SunIcon className="w-4 h-4" />
-              )}
-              <span className="text-[9.5px] font-extrabold tracking-wide whitespace-nowrap">
-                {surv.isHunting || (surv.inWoods && surv.roomId !== null)
-                  ? 'RETURN'
-                  : hud.phase === 'DAY'
-                    ? 'HUNT!'
-                    : 'HUNT'}
-              </span>
-              <span
-                className={`text-[9.5px] font-bold ${
-                  surv.isHunting || (surv.inWoods && surv.roomId !== null)
-                    ? 'text-sky-100'
-                    : hud.phase === 'DAY' && surv.roomId !== null
-                      ? 'text-slate-950'
-                      : 'text-emerald-400'
-                }`}
-              >
-                {surv.isHunting || (surv.inWoods && surv.roomId !== null)
-                  ? 'GO SAFE'
-                  : hud.phase === 'DAY'
-                    ? 'ATTACK'
-                    : 'AT DAWN'}
-              </span>
-            </button>
           </div>
         )}
-
-        {/* MONSTER EVOLUTION 2-CARD OVERLAY (4s NON-PAUSING) */}
-        {hud.mode === 'PLAYING' &&
-          hud.playerRole === 'monster' &&
-          !hud.monsterEvoOffer.resolved &&
-          hud.monsterEvoOffer.options.length > 0 && (
-            <div
-              data-testid="monster-evo-overlay"
-              className="pointer-events-auto rounded-xl border border-rose-500/70 bg-[#0c0814]/96 p-2 shadow-[0_10px_28px_rgba(0,0,0,0.85)] flex flex-col gap-1.5"
-            >
-              <div className="flex items-center justify-between px-0.5">
-                <span className="text-[10.5px] font-black tracking-wider text-rose-200 uppercase">
-                  MONSTER EVOLUTION • TIER {hud.monsterEvoOffer.tier ?? 1}
-                </span>
-                <span className="text-[10.5px] font-black font-mono-num text-amber-300">
-                  {Math.max(0, hud.monsterEvoOffer.timer).toFixed(1)}s
-                </span>
-              </div>
-              <div className="h-1 w-full bg-white/10 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-rose-500 to-amber-400 transition-[width] duration-75"
-                  style={{
-                    width: `${Math.max(0, Math.min(100, (hud.monsterEvoOffer.timer / 4) * 100))}%`,
-                  }}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {hud.monsterEvoOffer.options.map((evoId) => {
-                  const meta = MONSTER_EVO_META[evoId];
-                  return (
-                    <button
-                      key={evoId}
-                      type="button"
-                      tabIndex={-1}
-                      data-testid={`monster-evo-opt-${evoId}`}
-                      onClick={(e) => {
-                        onDispatch({ type: 'selectMonsterEvo', evoId });
-                        e.currentTarget.blur();
-                      }}
-                      className={`flex flex-col justify-between gap-1 text-left px-2.5 py-2 rounded-lg border cursor-pointer active:scale-96 transition-transform min-h-[64px] ${meta.border}`}
-                    >
-                      <div className="flex items-center justify-between gap-1 w-full">
-                        <span className="text-[10.5px] font-black tracking-wide text-white truncate">
-                          {meta.name}
-                        </span>
-                      </div>
-                      <span className={`text-[8px] font-black tracking-wider uppercase ${meta.badge}`}>
-                        {meta.tag}
-                      </span>
-                      <span className="text-[9px] text-slate-200/90 leading-snug">
-                        {meta.desc}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-        {/* MONSTER SKILL BAR */}
-        {hud.playerRole === 'monster' && mons && (() => {
-          const hasPhantom = mons.evolutions.includes('phantom_step');
-          const skillCircleSize = hasPhantom ? 'w-[39px] h-[39px]' : 'w-[44px] h-[44px]';
-          const clawCircleSize = hasPhantom ? 'w-[46px] h-[46px]' : 'w-[52px] h-[52px]';
-          return (
-            <div
-              data-testid="monster-bar"
-              className="pointer-events-none flex items-end justify-between gap-1"
-            >
-              <div
-                className={`pointer-events-auto bg-[#090d16]/92 border border-rose-500/35 rounded-xl px-1.5 py-1.5 shrink-0 ${
-                  hasPhantom ? 'w-[60px]' : 'w-[76px]'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[8.5px] font-extrabold font-mono-num text-rose-300 mb-0.5">
-                  <span>LV.{mons.lv}</span>
-                  {mons.evolutionStage > 0 ? (
-                    <span className="text-[7.5px] font-black text-rose-400">E{mons.evolutionStage}</span>
-                  ) : (
-                    <span>{mons.isMaxLv ? 'MAX' : `${mons.xp}/${mons.nextXp}`}</span>
-                  )}
-                </div>
-                <div className="h-1.5 bg-white/12 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-rose-500 transition-[width] duration-150"
-                    style={{
-                      width: mons.isMaxLv
-                        ? '100%'
-                        : `${Math.min(100, (mons.xp / Math.max(1, mons.nextXp)) * 100)}%`,
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className={`pointer-events-auto flex items-center ${hasPhantom ? 'gap-1' : 'gap-1.5'}`}>
-                {(
-                  [
-                    { key: 'roar', label: 'ROAR', icon: <RoarIcon className="w-3.5 h-3.5" /> },
-                    { key: 'frenzy', label: 'FRENZY', icon: <FrenzyIcon className="w-3.5 h-3.5" /> },
-                    { key: 'dash', label: 'DASH', icon: <DashIcon className="w-3.5 h-3.5" /> },
-                  ] as Array<{ key: MonsterSkillKey; label: string; icon: React.ReactNode }>
-                ).map((sk) => {
-                  const state = mons.skills[sk.key];
-                  const locked = hud.phase === 'PREP';
-                  const onCd = locked || state.cd > 0;
-                  const isActive = state.act > 0;
-                  return (
-                    <button
-                      key={sk.key}
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={`${sk.label} skill`}
-                      onClick={(e) => {
-                        onDispatch({ type: 'useSkill', skill: sk.key });
-                        e.currentTarget.blur();
-                      }}
-                      className={`relative ${skillCircleSize} rounded-full border-2 flex flex-col items-center justify-center gap-0.5 text-white overflow-hidden cursor-pointer active:scale-92 transition-transform shadow-[0_5px_14px_rgba(0,0,0,0.68)] ${
-                        isActive
-                          ? 'bg-amber-700 border-amber-300'
-                          : 'bg-[#182235] border-white/25 hover:border-rose-400/70'
-                      }`}
-                    >
-                      {sk.icon}
-                      <span className="text-[6.5px] font-black tracking-wider leading-none">
-                        {sk.label}
-                      </span>
-                      {onCd && (
-                        <div className="absolute inset-0 bg-[#04070f]/82 flex items-center justify-center text-[10.5px] font-black font-mono-num text-rose-200 pointer-events-none">
-                          {locked ? 'LOCK' : state.cd}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-
-                {(() => {
-                  const locked = hud.phase === 'PREP';
-                  const isActive = mons.blackoutT > 0;
-                  const cdSecs = Math.ceil(mons.blackoutCd);
-                  const showCdOverlay = !isActive && (locked || cdSecs > 0);
-                  return (
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      data-testid="monster-blackout-btn"
-                      aria-label="Blackout Shroud skill"
-                      onClick={(e) => {
-                        onDispatch({ type: 'monsterBlackout' });
-                        e.currentTarget.blur();
-                      }}
-                      className={`relative ${skillCircleSize} rounded-full border-2 flex flex-col items-center justify-center gap-0.5 text-white overflow-hidden cursor-pointer active:scale-92 transition-transform shadow-[0_5px_14px_rgba(0,0,0,0.68)] ${
-                        isActive
-                          ? 'bg-purple-800 border-purple-300 shadow-[0_0_16px_rgba(168,85,247,0.7)]'
-                          : 'bg-[#1c1330] border-purple-400/70 hover:border-purple-300'
-                      }`}
-                    >
-                      <span className="text-[10.5px] font-black leading-none text-purple-200" aria-hidden="true">
-                        {isActive ? `${Math.ceil(mons.blackoutT)}s` : '◐'}
-                      </span>
-                      <span className="text-[6px] font-black tracking-tight leading-none">
-                        BLACKOUT
-                      </span>
-                      {showCdOverlay && (
-                        <div className="absolute inset-0 bg-[#04070f]/84 flex items-center justify-center text-[10.5px] font-black font-mono-num text-purple-200 pointer-events-none">
-                          {locked ? 'LOCK' : `${cdSecs}s`}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })()}
-
-                {hasPhantom && (() => {
-                  const locked = hud.phase === 'PREP';
-                  const isActive = mons.phantomStepT > 0;
-                  const cdSecs = Math.ceil(mons.phantomStepCd);
-                  const showCdOverlay = !isActive && (locked || cdSecs > 0);
-                  return (
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      data-testid="monster-phantom-btn"
-                      aria-label="Phantom Step skill"
-                      onClick={(e) => {
-                        onDispatch({ type: 'monsterPhantomStep' });
-                        e.currentTarget.blur();
-                      }}
-                      className={`relative ${skillCircleSize} rounded-full border-2 flex flex-col items-center justify-center gap-0.5 text-white overflow-hidden cursor-pointer active:scale-92 transition-transform shadow-[0_5px_14px_rgba(0,0,0,0.68)] ${
-                        isActive
-                          ? 'bg-cyan-800 border-cyan-300 shadow-[0_0_16px_rgba(34,211,238,0.75)]'
-                          : 'bg-[#08222e] border-cyan-400/75 hover:border-cyan-300'
-                      }`}
-                    >
-                      <span className="text-[10.5px] font-black leading-none text-cyan-200" aria-hidden="true">
-                        {isActive ? `${Math.ceil(mons.phantomStepT)}s` : '◈'}
-                      </span>
-                      <span className="text-[6px] font-black tracking-tight leading-none">
-                        PHANTOM
-                      </span>
-                      {showCdOverlay && (
-                        <div className="absolute inset-0 bg-[#04070f]/84 flex items-center justify-center text-[10.5px] font-black font-mono-num text-cyan-200 pointer-events-none">
-                          {locked ? 'LOCK' : `${cdSecs}s`}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })()}
-
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  aria-label="Claw Attack"
-                  onClick={(e) => {
-                    onDispatch({ type: 'attack' });
-                    e.currentTarget.blur();
-                  }}
-                  className={`relative ${clawCircleSize} rounded-full border-2 border-rose-400 bg-[#b91538] hover:bg-[#d61a43] text-white flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-92 transition-transform shadow-[0_6px_18px_rgba(225,29,72,0.5)]`}
-                >
-                  <ClawIcon className="w-5 h-5" />
-                  <span className="text-[7px] font-black tracking-wider leading-none">CLAW</span>
-                </button>
-              </div>
-            </div>
-          );
-        })()}
       </div>
     </div>
   );

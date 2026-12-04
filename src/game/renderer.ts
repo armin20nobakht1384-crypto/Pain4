@@ -29,6 +29,62 @@ export function getCameraFrustum(camX: number, camY: number, zoom: number, margi
 export function clampScoutZoom(zoom: number): number {
   return Math.max(Config.SCOUT_ZOOM_MIN, Math.min(Config.SCOUT_ZOOM_MAX, zoom));
 }
+export const MAX_SHADOW_OVERLAY_ALPHA = 0.88;
+export const MIN_VISION_RADIUS_PX = 80;
+export const MAX_VISION_RADIUS_PX = 110;
+
+export interface VisibilityOverlayParams {
+  readonly active: boolean;
+  readonly isBlackout: boolean;
+  readonly innerRadius: number;
+  readonly outerRadius: number;
+  readonly maxAlpha: number;
+  readonly rimColor: string;
+}
+
+/**
+ * Pure, testable visibility safeguard for NIGHT and BLACKOUT overlays:
+ * - Guarantees a personal vision radius of 80-110px around the player.
+ * - Guarantees furthest shadow opacity NEVER exceeds 88% (0.88), preventing 100% blinding darkness.
+ */
+export function computeVisibilityOverlayParams(
+  isBlackout: boolean,
+  isNight: boolean,
+  hasNightOwl: boolean,
+  camZoom: number,
+  time: number,
+): VisibilityOverlayParams {
+  if (!isBlackout && !isNight) {
+    return {
+      active: false,
+      isBlackout: false,
+      innerRadius: 0,
+      outerRadius: 0,
+      maxAlpha: 0,
+      rimColor: 'rgba(0,0,0,0)',
+    };
+  }
+  const flicker = isBlackout ? Math.sin(time * 16) * 2.0 + Math.sin(time * 27) * 1.2 : 0;
+  const baseRadius = isBlackout ? (hasNightOwl ? 106 : 92) : hasNightOwl ? 110 : 104;
+  const scaled = (baseRadius + flicker) * Math.max(0.85, Math.min(1.15, camZoom));
+  const outerRadius = Math.max(MIN_VISION_RADIUS_PX, Math.min(MAX_VISION_RADIUS_PX, scaled));
+  const innerRadius = Math.max(36, outerRadius * 0.48);
+  const maxAlpha = Math.min(MAX_SHADOW_OVERLAY_ALPHA, isBlackout ? 0.86 : 0.42);
+  const rimColor = isBlackout
+    ? hasNightOwl
+      ? 'rgba(56,189,248,0.24)'
+      : 'rgba(168,85,247,0.22)'
+    : 'rgba(148,163,184,0.12)';
+  return {
+    active: true,
+    isBlackout,
+    innerRadius,
+    outerRadius,
+    maxAlpha,
+    rimColor,
+  };
+}
+
 export function clampCameraBounds(x: number, y: number, zoom: number): Vec2 {
   const hw = Config.VIEW_W / 2 / zoom, hh = Config.VIEW_H / 2 / zoom;
   const totalW = Config.TOTAL_MAX_X - Config.TOTAL_MIN_X, totalH = Config.TOTAL_MAX_Y - Config.TOTAL_MIN_Y;
@@ -994,47 +1050,69 @@ export class Renderer25D {
     shkX: number,
     shkY: number,
   ): void {
+    if (this.engine.mode !== 'PLAYING') return;
     const m = this.engine.monster;
-    if (this.engine.mode !== 'PLAYING' || !m || m.blackoutT <= 0) return;
+    const isBlackout = Boolean((m && m.blackoutT > 0) || this.engine.mapBlackoutTimer > 0);
+    const isNight = this.engine.phase === 'NIGHT';
+    const hasNightOwl = accountStorageService.getProfile().equippedSurvivorPerk === 'night_owl';
+    const vis = computeVisibilityOverlayParams(
+      isBlackout,
+      isNight,
+      hasNightOwl,
+      this.cam.zoom,
+      this.engine.time,
+    );
+    if (!vis.active) return;
 
-    if (this.engine.playerRole === 'survivor') {
-      const hasNightOwl = accountStorageService.getProfile().equippedSurvivorPerk === 'night_owl';
-      const flicker = Math.sin(this.engine.time * 19) * 2.5 + Math.sin(this.engine.time * 33) * 1.5;
-      const worldR = (hasNightOwl ? 112 : 78) + flicker;
-      const screenR = Math.max(24, worldR * this.cam.zoom);
+    const px =
+      pSurv && pSurv.alive
+        ? (pSurv.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2
+        : Config.VIEW_W / 2;
+    const py =
+      pSurv && pSurv.alive
+        ? (pSurv.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2
+        : Config.VIEW_H / 2;
 
-      ctx.save();
-      ctx.fillStyle = 'rgba(3,4,7,0.94)';
+    const maxEdgeDist = Math.max(
+      vis.outerRadius + 64,
+      Math.hypot(Math.max(px, Config.VIEW_W - px), Math.max(py, Config.VIEW_H - py)),
+    );
+    const innerStop = Math.max(0.02, Math.min(0.45, vis.innerRadius / maxEdgeDist));
+    const outerStop = Math.max(innerStop + 0.06, Math.min(0.88, vis.outerRadius / maxEdgeDist));
+    const midStop = innerStop + (outerStop - innerStop) * 0.55;
+    const maxA = Math.min(MAX_SHADOW_OVERLAY_ALPHA, vis.maxAlpha);
+
+    ctx.save();
+    // Subtle personal vision illumination around the survivor so surrounding tiles/doors stay readable
+    if (pSurv && pSurv.alive) {
+      const glow = ctx.createRadialGradient(px, py, 0, px, py, vis.outerRadius);
+      glow.addColorStop(0, vis.isBlackout ? 'rgba(226,232,240,0.11)' : 'rgba(226,232,240,0.06)');
+      glow.addColorStop(0.65, vis.isBlackout ? 'rgba(148,163,184,0.04)' : 'rgba(148,163,184,0.02)');
+      glow.addColorStop(1, 'rgba(148,163,184,0)');
+      ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.rect(0, 0, Config.VIEW_W, Config.VIEW_H);
-      if (pSurv && pSurv.alive) {
-        const px = (pSurv.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
-        const py = (pSurv.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
-        ctx.moveTo(px + screenR, py);
-        ctx.arc(px, py, screenR, 0, 6.283, true);
-      }
-      ctx.fill('evenodd');
-
-      if (pSurv && pSurv.alive) {
-        const px = (pSurv.x - this.cam.x + shkX) * this.cam.zoom + Config.VIEW_W / 2;
-        const py = (pSurv.y - this.cam.y + shkY) * this.cam.zoom + Config.VIEW_H / 2;
-        ctx.strokeStyle = hasNightOwl ? 'rgba(56,189,248,0.28)' : 'rgba(168,85,247,0.24)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(px, py, screenR, 0, 6.283);
-        ctx.stroke();
-      }
-      ctx.restore();
-    } else {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(225,29,72,0.42)';
-      ctx.lineWidth = 10;
-      ctx.strokeRect(5, 5, Config.VIEW_W - 10, Config.VIEW_H - 10);
-      ctx.strokeStyle = 'rgba(192,132,252,0.35)';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(11, 11, Config.VIEW_W - 22, Config.VIEW_H - 22);
-      ctx.restore();
+      ctx.arc(px, py, vis.outerRadius, 0, TWO_PI);
+      ctx.fill();
     }
+
+    // Soft radial shadow overlay: 100% clear at player core, max 88% alpha in furthest shadows
+    const grad = ctx.createRadialGradient(px, py, 0, px, py, maxEdgeDist);
+    grad.addColorStop(0, 'rgba(3,5,10,0)');
+    grad.addColorStop(innerStop, 'rgba(3,5,10,0)');
+    grad.addColorStop(midStop, `rgba(3,5,10,${(maxA * 0.45).toFixed(3)})`);
+    grad.addColorStop(outerStop, `rgba(3,5,10,${(maxA * 0.85).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(3,5,10,${maxA.toFixed(3)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, Config.VIEW_W, Config.VIEW_H);
+
+    if (vis.isBlackout && pSurv && pSurv.alive) {
+      ctx.strokeStyle = vis.rimColor;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, vis.outerRadius, 0, TWO_PI);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawBloodMoonOverlay(ctx: CanvasRenderingContext2D): void {

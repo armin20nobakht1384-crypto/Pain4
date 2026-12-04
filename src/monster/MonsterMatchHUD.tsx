@@ -1624,8 +1624,8 @@ export function KingOfNightBlackoutOverlay({
       const alpha = Math.min(fadeIn, fadeOut);
 
       if (darkEl) {
-        darkEl.style.opacity = alpha.toFixed(3);
-        darkEl.style.background = `radial-gradient(circle at ${cxPct.toFixed(2)}% ${cyPct.toFixed(2)}%, rgba(2,3,8,0.06) 0px, rgba(2,3,8,0.22) ${innerR.toFixed(1)}px, rgba(2,3,8,0.96) ${outerR.toFixed(1)}px, rgba(1,2,6,0.985) 100%)`;
+        // Darkness shroud is rendered exclusively in Canvas 2D with a 80-110px vision radius and <=88% max alpha
+        darkEl.style.opacity = '0';
       }
 
       // Brief warning flash on trigger (~0.85s)
@@ -1633,7 +1633,7 @@ export function KingOfNightBlackoutOverlay({
       if (elapsedSec < flashDuration) {
         const t = elapsedSec / flashDuration;
         const pulse = Math.sin(t * Math.PI);
-        if (flashEl) flashEl.style.opacity = (pulse * 0.58).toFixed(3);
+        if (flashEl) flashEl.style.opacity = (pulse * 0.42).toFixed(3);
         if (warnEl) warnEl.style.opacity = Math.min(1, pulse * 1.6).toFixed(3);
       } else {
         if (flashEl) flashEl.style.opacity = '0';
@@ -1647,7 +1647,6 @@ export function KingOfNightBlackoutOverlay({
     return () => cancelAnimationFrame(rafId);
   }, [isActive, engine, renderer, hudPulse]);
 
-  // Monster player vision is completely unaffected
   if (!isActive) return null;
 
   return (
@@ -1656,16 +1655,8 @@ export function KingOfNightBlackoutOverlay({
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
     >
-      {/* Intense Radial Darkness Shroud restricting Survivor vision to tiny character radius */}
-      <div
-        ref={darknessRef}
-        className="absolute inset-0 will-change-[opacity]"
-        style={{
-          opacity: 0,
-          background:
-            'radial-gradient(circle at 50% 50%, rgba(2,3,8,0.08) 0px, rgba(2,3,8,0.96) 72px, rgba(1,2,6,0.985) 100%)',
-        }}
-      />
+      {/* Hidden ref anchor — darkness is rendered purely in Canvas 2D with <=0.88 alpha safeguard */}
+      <div ref={darknessRef} className="hidden" />
 
       {/* Brief Crimson-Violet Warning Edge Flash when King of Night triggers */}
       <div
